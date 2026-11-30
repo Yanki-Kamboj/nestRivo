@@ -2,6 +2,7 @@ require('dotenv').config();
 const bcrypt = require('bcrypt');
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const { passwordSchema } = require('../validators/authValidator');
 
 async function createFirstAdmin() {
   const email = process.env.ADMIN_EMAIL?.trim();
@@ -32,7 +33,9 @@ async function createFirstAdmin() {
   }
 
   if (!name || name.length < 2) throw new Error('Set ADMIN_NAME to create a new admin account.');
-  if (password.length < 12) throw new Error('A new admin password must be at least 12 characters.');
+  if (password.length < 12 || !passwordSchema.safeParse(password).success) {
+    throw new Error('A new admin password must be at least 12 characters and include lowercase, uppercase, a number, and special characters.');
+  }
 
   await User.create({
     name,

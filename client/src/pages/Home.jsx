@@ -154,7 +154,7 @@ export default function Home() {
                         <p className="home-location"><MapPin size={14} /> {home.location}</p>
                         <h3>{home.title}</h3>
                         {home.description && <p className="home-description">{home.description}</p>}
-                        <p className="home-price"><strong>${Number(home.price || 0).toLocaleString()}</strong> <span>/ night</span></p>
+                        <p className="home-price"><strong>₹{Number(home.price || 0).toLocaleString()}</strong> <span>/ night</span></p>
                       </div>
                     </>
                   );
@@ -173,7 +173,7 @@ export default function Home() {
       <footer className="site-footer">
         <span>© {new Date().getFullYear()} NEST RIVO</span>
         <span>Find a place to belong.</span>
-        <Link to="/signup">Join NEST RIVO <ArrowRight size={14} /></Link>
+        {!user && <Link to="/signup">Join NEST RIVO <ArrowRight size={14} /></Link>}
       </footer>
     </main>
   );

@@ -7,4 +7,12 @@ const bookingSchema = z.object({
   guests: z.coerce.number().int().min(1).max(50),
 }).strict();
 
-module.exports = { bookingSchema };
+const createBookingSchema = bookingSchema.extend({
+  guestPhone: z.string().trim().min(7).max(30).regex(/^[+\d().\-\s]+$/, 'Enter a valid contact number'),
+});
+
+const cancelBookingSchema = z.object({
+  reason: z.string().trim().max(500).optional().default(''),
+}).strict();
+
+module.exports = { bookingSchema, createBookingSchema, cancelBookingSchema };

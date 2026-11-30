@@ -19,6 +19,7 @@ let hostId;
 let propertyId;
 
 beforeAll(async () => {
+  process.env.JWT_SECRET = 'testsecret';
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri(), { dbName: 'test' });
 
@@ -52,7 +53,7 @@ beforeAll(async () => {
   const bookingReal = await Booking.create({
     property: propertyId,
     host: hostId,
-    guest: mongoose.Types.ObjectId(),
+    guest: new mongoose.Types.ObjectId(),
     checkIn: new Date('2024-03-01'),
     checkOut: new Date('2024-03-05'),
     status: 'confirmed',
@@ -62,7 +63,7 @@ beforeAll(async () => {
   const bookingTest = await Booking.create({
     property: propertyId,
     host: hostId,
-    guest: mongoose.Types.ObjectId(),
+    guest: new mongoose.Types.ObjectId(),
     checkIn: new Date('2024-03-10'),
     checkOut: new Date('2024-03-12'),
     status: 'confirmed',

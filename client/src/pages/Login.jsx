@@ -5,26 +5,52 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { ArrowRight, Eye, EyeOff, KeyRound, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
 import { AuthContext } from '../context/AuthContext';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import TurnstileWidget from '../components/TurnstileWidget';
 
 const schema = z.object({
   email: z.string().email(),
-  password: z.string().min(6),
+  password: z.string().min(1),
+  captchaToken: z.string().min(1, 'Complete the CAPTCHA verification'),
 });
 
 export default function Login() {
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({ resolver: zodResolver(schema) });
+  const { register, handleSubmit, setValue, formState: { errors, isSubmitting } } = useForm({
+    resolver: zodResolver(schema),
+    defaultValues: { captchaToken: '' },
+  });
   const navigate = useNavigate();
   const location = useLocation();
   const { login } = useContext(AuthContext);
   const [showPassword, setShowPassword] = useState(false);
-  const from = location.state?.from?.pathname || '/dashboard';
+  const [captchaError, setCaptchaError] = useState('');
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
+  const requestedFrom = location.state?.from?.pathname;
+  const from = typeof requestedFrom === 'string'
+    && requestedFrom.startsWith('/')
+    && !requestedFrom.startsWith('//')
+    && !requestedFrom.includes('\\')
+    ? requestedFrom
+    : '/dashboard';
 
-  const onSubmit = async data => {
+  const onCaptchaToken = token => {
+    setCaptchaError('');
+    setValue('captchaToken', token, { shouldValidate: true });
+  };
+  const onCaptchaError = message => {
+    setCaptchaError(message);
+    setValue('captchaToken', '', { shouldValidate: false });
+  };
+  const resetCaptcha = () => {
+    setValue('captchaToken', '', { shouldValidate: false });
+    setCaptchaResetKey(key => key + 1);
+  };
+
+  const onSubmit = async ({ email, password, captchaToken }) => {
     try {
-      await login(data.email, data.password);
+      await login(email, password, captchaToken);
       navigate(from, { replace: true });
     } catch {
-      // AuthContext reports the request error to the user.
+      resetCaptcha();
     }
   };
 
@@ -65,6 +91,7 @@ export default function Login() {
                 id="email"
                 type="email"
                 autoComplete="email"
+                maxLength={254}
                 placeholder="you@example.com"
                 aria-invalid={Boolean(errors.email)}
                 aria-describedby={errors.email ? 'email-error' : undefined}
@@ -81,6 +108,7 @@ export default function Login() {
                   id="password"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
+                  maxLength={1024}
                   placeholder="Enter your password"
                   aria-invalid={Boolean(errors.password)}
                   aria-describedby={errors.password ? 'password-error' : undefined}
@@ -96,6 +124,18 @@ export default function Login() {
                 </button>
               </div>
               {errors.password && <p className="field-error" id="password-error">{errors.password.message}</p>}
+              <p className="auth-switch"><Link to="/forgot-password">Forgot your password?</Link></p>
+            </div>
+            <input type="hidden" {...register('captchaToken')} />
+            <div className="field-group">
+              <label>Security verification</label>
+              <TurnstileWidget
+                onToken={onCaptchaToken}
+                onError={onCaptchaError}
+                resetKey={captchaResetKey}
+              />
+              {errors.captchaToken && <p className="field-error" role="alert">{errors.captchaToken.message}</p>}
+              {captchaError && <p className="field-error" role="alert">{captchaError}</p>}
             </div>
             <button className="sign-in-button" type="submit" disabled={isSubmitting}>
               {isSubmitting ? 'Signing in…' : <>Sign in <ArrowRight size={17} /></>}

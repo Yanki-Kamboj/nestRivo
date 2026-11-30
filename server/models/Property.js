@@ -12,6 +12,17 @@ const propertySchema = new mongoose.Schema({
   host: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   amenities: [{ type: String }],
   images: [{ type: String }],
+  bedrooms: { type: Number, min: 0, default: 1 },
+  bathrooms: { type: Number, min: 0, default: 1 },
+  type: { type: String, trim: true },
+  entireHome: { type: Boolean, default: true },
+  instantBooking: { type: Boolean, default: false },
+  freeCancellation: { type: Boolean, default: false },
+  petFriendly: { type: Boolean, default: false },
+  averageRating: { type: Number, min: 0, max: 5, default: 0 },
+  reviewCount: { type: Number, min: 0, default: 0 },
+  viewCount: { type: Number, min: 0, default: 0 },
+  isFeatured: { type: Boolean, default: false },
   approvalStatus: { type: String, enum: ['approved'], default: 'approved' },
   isActive: { type: Boolean, default: true }
 }, { timestamps: true });
@@ -20,6 +31,13 @@ const propertySchema = new mongoose.Schema({
 propertySchema.pre('save', function(next) {
   if (!this.isModified('title')) return next();
   this.slug = slugify(this.title, { lower: true, strict: true });
+  next();
+});
+
+propertySchema.pre('insertMany', function(next, docs) {
+  docs.forEach(doc => {
+    doc.slug = slugify(doc.title, { lower: true, strict: true });
+  });
   next();
 });
 

@@ -68,7 +68,7 @@ export default function HostPropertyForm() {
           <div className="field-group"><label htmlFor="property-location">Location</label><input id="property-location" name="location" minLength="2" maxLength="200" required /></div>
           <div className="field-group"><label htmlFor="property-description">Description</label><textarea id="property-description" name="description" rows="4" minLength="10" maxLength="5000" required /></div>
           <div className="onboarding-fields-row">
-            <div className="field-group"><label htmlFor="property-price">Price per night ($)</label><input id="property-price" name="price" type="number" min="1" step="1" required /></div>
+            <div className="field-group"><label htmlFor="property-price">Price per night (₹)</label><input id="property-price" name="price" type="number" min="1" step="1" required /></div>
             <div className="field-group"><label htmlFor="property-guests">Maximum guests</label><input id="property-guests" name="maxGuests" type="number" min="1" max="50" defaultValue="2" required /></div>
           </div>
           <div className="field-group photo-upload-field">

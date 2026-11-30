@@ -1,6 +1,6 @@
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarDays, Heart, MapPin, Star } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Heart, MapPin, Phone, Star } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import api from '../api/axios';
@@ -16,6 +16,10 @@ export default function PropertyDetails() {
   const [checkIn, setCheckIn] = useState('');
   const [checkOut, setCheckOut] = useState('');
   const [guests, setGuests] = useState(1);
+  const [guestPhone, setGuestPhone] = useState(user?.phone || '');
+  useEffect(() => {
+    if (user?.phone && !guestPhone) setGuestPhone(user.phone);
+  }, [guestPhone, user?.phone]);
   const propertyQuery = useQuery({
     queryKey: ['property', propertyId],
     queryFn: () => api.get(`/properties/${propertyId}`).then(response => response.data.data),
@@ -63,6 +67,7 @@ export default function PropertyDetails() {
         checkIn,
         checkOut,
         guests: Number(guests),
+        guestPhone,
       });
       toast.success('Booking request sent');
       navigate('/dashboard/reservations');
@@ -108,17 +113,20 @@ export default function PropertyDetails() {
           <section className="property-description">
             <h2>About this place</h2>
             <p>{property.description}</p>
-            <p>Up to {property.maxGuests || 2} guests · ${Number(property.price).toLocaleString()} per night</p>
+            <p>Up to {property.maxGuests || 2} guests · ₹{Number(property.price).toLocaleString()} per night</p>
             {property.amenities?.length > 0 && <><h3>What this place offers</h3><ul>{property.amenities.map(item => <li key={item}>{item}</li>)}</ul></>}
           </section>
           <form className="booking-card" onSubmit={bookStay}>
-            <p className="booking-card-price"><strong>${Number(property.price).toLocaleString()}</strong> / night</p>
+            <p className="booking-card-price"><strong>₹{Number(property.price).toLocaleString()}</strong> / night</p>
             <label htmlFor="detail-checkin"><CalendarDays size={15} /> Check in</label>
             <input id="detail-checkin" type="date" min={new Date().toISOString().slice(0, 10)} value={checkIn} onChange={event => setCheckIn(event.target.value)} required />
             <label htmlFor="detail-checkout">Check out</label>
             <input id="detail-checkout" type="date" min={checkIn || new Date().toISOString().slice(0, 10)} value={checkOut} onChange={event => setCheckOut(event.target.value)} required />
             <label htmlFor="detail-guests">Guests</label>
             <input id="detail-guests" type="number" min="1" max={property.maxGuests || 2} value={guests} onChange={event => setGuests(event.target.value)} required />
+            <label htmlFor="detail-phone"><Phone size={15} /> Contact number</label>
+            <input id="detail-phone" type="tel" autoComplete="tel" value={guestPhone} onChange={event => setGuestPhone(event.target.value)} minLength="7" maxLength="30" pattern="[+0-9(). -]+" placeholder="+1 555 123 4567" required />
+            <p className="booking-note">Shared with the host only after your booking is confirmed.</p>
             {isOwner ? <p className="owner-booking-note">You can’t book your own home.</p> : (
               <button className="sign-in-button" type="submit">{user ? 'Request to book' : 'Log in to book'}</button>
             )}

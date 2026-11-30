@@ -14,6 +14,7 @@ const blockedDateSchema = z.object({
 
 const bookingStatusSchema = z.object({
   status: z.enum(['confirmed', 'rejected', 'completed']),
+  reason: z.string().trim().max(500).optional().default(''),
 }).strict();
 
 module.exports = { hostOnboardingSchema, blockedDateSchema, bookingStatusSchema };

@@ -21,16 +21,52 @@ const bookingRouter = require('./routes/booking');
 const wishlistRouter = require('./routes/wishlist');
 const reviewRouter = require('./routes/review');
 const dashboardRouter = require('./routes/dashboard');
+const notificationRouter = require('./routes/notification');
+const verifyRequestOrigin = require('./middleware/verifyRequestOrigin');
 
 
 const app = express();
+
+const getClientOrigin = () => {
+  const configuredUrl = process.env.CLIENT_URL;
+  if (!configuredUrl) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('CLIENT_URL must be configured in production.');
+    }
+    return 'http://localhost:5173';
+  }
+
+  let url;
+  try {
+    url = new URL(configuredUrl);
+  } catch {
+    throw new Error('CLIENT_URL must be a valid HTTP(S) URL.');
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) {
+    throw new Error('CLIENT_URL must be a valid HTTP(S) URL.');
+  }
+  if (process.env.NODE_ENV === 'production' && url.protocol !== 'https:') {
+    throw new Error('CLIENT_URL must use HTTPS in production.');
+  }
+  return url.origin;
+};
+
+const clientOrigin = getClientOrigin();
+
+if (process.env.TRUST_PROXY_HOPS !== undefined) {
+  const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS);
+  if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0) {
+    throw new Error('TRUST_PROXY_HOPS must be a non-negative integer.');
+  }
+  app.set('trust proxy', trustProxyHops);
+}
 
 // Security headers
 app.use(helmet());
 
 // CORS configuration
 app.use(cors({
-  origin: process.env.CLIENT_URL || '*',
+  origin: clientOrigin,
   credentials: true,
 }));
 
@@ -40,6 +76,7 @@ app.use(express.urlencoded({ extended: true }));
 
 // Cookie parser
 app.use(cookieParser());
+app.use(verifyRequestOrigin(clientOrigin));
 
 app.use('/api/uploads', express.static(path.resolve(__dirname, '../uploads'), { index: false }));
 
@@ -68,6 +105,7 @@ app.use('/api/bookings', bookingRouter);
 app.use('/api/wishlist', wishlistRouter);
 app.use('/api/reviews', reviewRouter);
 app.use('/api/dashboard', dashboardRouter);
+app.use('/api/notifications', notificationRouter);
 
 // Centralized error handling
 app.use(errorHandler);

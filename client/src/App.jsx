@@ -11,6 +11,10 @@ import HostOnboarding from './pages/HostOnboarding';
 import HostPropertyForm from './pages/HostPropertyForm';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import RoleRoute from './components/RoleRoute.jsx';
+import ReservationDetails from './pages/ReservationDetails';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
+import VerifyEmail from './pages/VerifyEmail';
 
 // Simple 404 component
 const NotFound = () => (
@@ -26,11 +30,15 @@ export default function App() {
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/properties/:propertyId" element={<PropertyDetails />} />
         {/* Protected routes */}
         <Route element={<ProtectedRoute />}>
           <Route path="/dashboard" element={<GuestOverview />} />
           <Route path="/dashboard/reservations" element={<GuestReservations />} />
+          <Route path="/reservations/:bookingId" element={<ReservationDetails />} />
           <Route path="/dashboard/wishlist" element={<GuestWishlist />} />
           <Route path="/host/onboarding" element={<HostOnboarding />} />
           <Route element={<RoleRoute allowedRoles={['host']} />}>

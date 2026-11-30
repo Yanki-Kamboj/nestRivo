@@ -12,7 +12,9 @@ const hostProfileSchema = new mongoose.Schema({
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
+  phone: { type: String, trim: true },
   password: { type: String, required: true, select: false },
+  tokenVersion: { type: Number, default: 0 },
   roles: { type: [{ type: String, enum: ['guest', 'host'] }], default: ['guest'] },
   isAdmin: { type: Boolean, default: false },
   hostProfile: { type: hostProfileSchema, default: () => ({}) },
@@ -22,6 +24,7 @@ const userSchema = new mongoose.Schema({
   resetToken: { type: String },
   resetTokenExpires: { type: Date },
   emailVerificationToken: { type: String },
+  emailVerificationTokenExpires: { type: Date },
   emailVerified: { type: Boolean, default: false }
 }, { timestamps: true });
 

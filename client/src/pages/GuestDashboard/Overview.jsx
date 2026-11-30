@@ -57,7 +57,7 @@ export default function GuestOverview() {
           ))}
           <article className="stat-card spending-card">
             <span className="stat-label">Total spent</span>
-            <strong className="stat-value">${Number(totalSpent || 0).toFixed(2)}</strong>
+            <strong className="stat-value">₹{Number(totalSpent || 0).toFixed(2)}</strong>
             <span className="stat-detail">Across all your bookings</span>
           </article>
         </div>

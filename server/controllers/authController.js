@@ -1,13 +1,24 @@
 const bcrypt = require('bcrypt');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
 const { AppError } = require('../utils/AppError');
 const emailService = require('../services/emailService');
 
+const hashToken = token => crypto.createHash('sha256').update(token).digest('hex');
+const createToken = () => crypto.randomBytes(32).toString('hex');
+
+const findUserByEmail = (email, excludeId) => {
+  const escapedEmail = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const filter = { email: new RegExp(`^${escapedEmail}$`, 'i') };
+  if (excludeId) filter._id = { $ne: excludeId };
+  return User.findOne(filter);
+};
+
 // Helper to create tokens
-const signToken = (id, expiresIn) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn });
+const signToken = (id, expiresIn, tokenVersion = 0) => {
+  return jwt.sign({ id, tokenVersion }, process.env.JWT_SECRET, { expiresIn });
 };
 
 const serializeUser = user => {
@@ -18,6 +29,7 @@ const serializeUser = user => {
     id: user.id,
     name: user.name,
     email: user.email,
+    phone: user.phone || '',
     roles: [...roles],
     isAdmin: Boolean(user.isAdmin || user.role === 'admin'),
     role: user.role,
@@ -29,15 +41,26 @@ const serializeUser = user => {
 exports.register = asyncHandler(async (req, res, next) => {
   const { name, email, password } = req.body;
 
-  const existing = await User.findOne({ email });
+  const existing = await findUserByEmail(email);
   if (existing) {
     return next(new AppError('User already exists', 400));
   }
 
-  const user = await User.create({ name, email, password, role: 'guest', roles: ['guest'], isAdmin: false });
-
-  // Send verification email (placeholder)
-  await emailService.sendVerificationEmail(user.email, 'dummy-token');
+  const verificationToken = createToken();
+  const user = await User.create({
+    name,
+    email,
+    password,
+    role: 'guest',
+    roles: ['guest'],
+    isAdmin: false,
+    emailVerificationToken: hashToken(verificationToken),
+    emailVerificationTokenExpires: new Date(Date.now() + 24 * 60 * 60 * 1000),
+  });
+  const emailResult = await emailService.sendVerificationEmail(user.email, verificationToken);
+  if (emailResult.status !== 'sent') {
+    console.error('Verification email delivery failed:', emailResult.error);
+  }
 
   res.status(201).json({ success: true, data: serializeUser(user) });
 });
@@ -45,7 +68,7 @@ exports.register = asyncHandler(async (req, res, next) => {
 // Login
 exports.login = asyncHandler(async (req, res, next) => {
   const { email, password } = req.body;
-  const user = await User.findOne({ email }).select('+password');
+  const user = await findUserByEmail(email).select('+password');
   if (!user) {
     return next(new AppError('Invalid credentials', 401));
   }
@@ -55,8 +78,9 @@ exports.login = asyncHandler(async (req, res, next) => {
     return next(new AppError('Invalid credentials', 401));
   }
 
-  const accessToken = signToken(user._id, '15m');
-  const refreshToken = signToken(user._id, '7d');
+  const tokenVersion = Number(user.tokenVersion || 0);
+  const accessToken = signToken(user._id, '15m', tokenVersion);
+  const refreshToken = signToken(user._id, '7d', tokenVersion);
 
   res
     .cookie('accessToken', accessToken, { httpOnly: true, sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', secure: process.env.NODE_ENV === 'production' })
@@ -70,7 +94,7 @@ exports.logout = asyncHandler(async (req, res) => {
 });
 
 // Get current user
-exports.getMe = asyncHandler(async (req, res, next) => {
+exports.getMe = asyncHandler(async (req, res) => {
   res.json({ success: true, data: serializeUser(req.user) });
 });
 
@@ -81,7 +105,11 @@ exports.refreshToken = asyncHandler(async (req, res) => {
     throw new AppError('No refresh token provided', 401);
   }
   const decoded = jwt.verify(token, process.env.JWT_SECRET);
-  const newAccess = signToken(decoded.id, '15m');
+  const user = await User.findById(decoded.id);
+  if (!user || user.isSuspended || Number(decoded.tokenVersion || 0) !== Number(user.tokenVersion || 0)) {
+    throw new AppError('Invalid refresh token', 401);
+  }
+  const newAccess = signToken(user._id, '15m', Number(user.tokenVersion || 0));
   res.cookie('accessToken', newAccess, { httpOnly: true, sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', secure: process.env.NODE_ENV === 'production' })
     .json({ success: true, accessToken: newAccess });
 });
@@ -89,35 +117,89 @@ exports.refreshToken = asyncHandler(async (req, res) => {
 // Forgot password (send reset email)
 exports.forgotPassword = asyncHandler(async (req, res) => {
   const { email } = req.body;
-  const user = await User.findOne({ email });
-  if (!user) {
-    return res.json({ success: true, message: 'If that email exists, a reset link was sent' });
+  const user = await findUserByEmail(email);
+  if (user) {
+    const resetToken = createToken();
+    user.resetToken = hashToken(resetToken);
+    user.resetTokenExpires = new Date(Date.now() + 60 * 60 * 1000);
+    await user.save();
+
+    const emailResult = await emailService.sendResetPasswordEmail(email, resetToken);
+    if (emailResult.status !== 'sent') {
+      user.resetToken = undefined;
+      user.resetTokenExpires = undefined;
+      await user.save();
+      console.error('Password reset email delivery failed:', emailResult.error);
+    }
   }
-  const token = signToken(user._id, '1h'); // simple token
-  await emailService.sendResetPasswordEmail(email, token);
   res.json({ success: true, message: 'If that email exists, a reset link was sent' });
 });
 
 // Reset password
-exports.resetPassword = asyncHandler(async (req, res, next) => {
+exports.resetPassword = asyncHandler(async (req, res) => {
   const { token, newPassword } = req.body;
-  const decoded = jwt.verify(token, process.env.JWT_SECRET);
-  const hashed = await bcrypt.hash(newPassword, 12);
-  await User.findByIdAndUpdate(decoded.id, { password: hashed });
+  if (!/^[\da-f]{64}$/i.test(token)) {
+    throw new AppError('Invalid or expired reset token', 400);
+  }
+  const user = await User.findOne({
+    resetToken: hashToken(token),
+    resetTokenExpires: { $gt: new Date() },
+  });
+  if (!user) throw new AppError('Invalid or expired reset token', 400);
+
+  user.password = newPassword;
+  user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+  user.resetToken = undefined;
+  user.resetTokenExpires = undefined;
+  await user.save();
   res.json({ success: true, message: 'Password reset' });
 });
 
-// Verify email (dummy implementation)
 exports.verifyEmail = asyncHandler(async (req, res) => {
-  // token would be verified similarly to reset
+  const { token } = req.body;
+  if (!/^[\da-f]{64}$/i.test(token)) {
+    throw new AppError('Invalid or expired verification link', 400);
+  }
+  const user = await User.findOne({
+    emailVerificationToken: hashToken(token),
+    emailVerificationTokenExpires: { $gt: new Date() },
+  });
+  if (!user) throw new AppError('Invalid or expired verification link', 400);
+
+  user.emailVerified = true;
+  user.emailVerificationToken = undefined;
+  user.emailVerificationTokenExpires = undefined;
+  await user.save();
   res.json({ success: true, message: 'Email verified' });
 });
 
 // Update profile
-exports.updateProfile = asyncHandler(async (req, res, next) => {
-  const updates = { name: req.body.name, email: req.body.email };
-  const user = await User.findByIdAndUpdate(req.user.id, updates, { new: true }).select('-password');
-  res.json({ success: true, data: user });
+exports.updateProfile = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id);
+  if (!user) throw new AppError('Account is unavailable', 401);
+
+  const emailChanged = req.body.email && req.body.email !== user.email.toLowerCase();
+  if (emailChanged) {
+    const existing = await findUserByEmail(req.body.email, user._id);
+    if (existing) throw new AppError('An account already uses that email address', 409);
+  }
+
+  Object.assign(user, req.body);
+  if (emailChanged) {
+    const verificationToken = createToken();
+    user.emailVerified = false;
+    user.emailVerificationToken = hashToken(verificationToken);
+    user.emailVerificationTokenExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const emailResult = await emailService.sendVerificationEmail(user.email, verificationToken);
+    if (emailResult.status !== 'sent') {
+      user.emailVerificationToken = undefined;
+      user.emailVerificationTokenExpires = undefined;
+      console.error('Verification email delivery failed:', emailResult.error);
+    }
+  }
+
+  await user.save();
+  res.json({ success: true, data: serializeUser(user) });
 });
 
 // Change password (authenticated)
@@ -129,6 +211,9 @@ exports.changePassword = asyncHandler(async (req, res, next) => {
     return next(new AppError('Current password incorrect', 401));
   }
   user.password = newPassword;
+  user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+  user.resetToken = undefined;
+  user.resetTokenExpires = undefined;
   await user.save();
   res.json({ success: true, message: 'Password changed' });
 });

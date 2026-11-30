@@ -38,11 +38,11 @@ const buildFilters = (q) => {
   const filters = { isActive: true, approvalStatus: 'approved' };
   const and = [];
   if (q.destination) and.push({ $text: { $search: q.destination } });
-  if (q.minPrice) and.push({ price: { $gte: Number(q.minPrice) } });
-  if (q.maxPrice) and.push({ price: { $lte: Number(q.maxPrice) } });
-  if (q.guests)   and.push({ maxGuests: { $gte: Number(q.guests) } });
-  if (q.bedrooms) and.push({ bedrooms: { $gte: Number(q.bedrooms) } });
-  if (q.bathrooms)and.push({ bathrooms: { $gte: Number(q.bathrooms) } });
+  if (q.minPrice !== undefined) and.push({ price: { $gte: Number(q.minPrice) } });
+  if (q.maxPrice !== undefined) and.push({ price: { $lte: Number(q.maxPrice) } });
+  if (q.guests !== undefined) and.push({ maxGuests: { $gte: Number(q.guests) } });
+  if (q.bedrooms !== undefined) and.push({ bedrooms: { $gte: Number(q.bedrooms) } });
+  if (q.bathrooms !== undefined) and.push({ bathrooms: { $gte: Number(q.bathrooms) } });
   if (q.type)      and.push({ type: q.type });
   if (q.category)  and.push({ category: q.category });
   if (q.entireHome)   and.push({ entireHome: q.entireHome === 'true' });
@@ -63,8 +63,8 @@ const buildFilters = (q) => {
 
 /** GET /api/properties – search with filters, sort, pagination */
 exports.searchProperties = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 20, sort = 'recommended' } = req.query;
-  const filters = buildFilters(req.query);
+  const { page, limit, sort } = req.validatedQuery;
+  const filters = buildFilters(req.validatedQuery);
   const pipeline = [{ $match: filters }];
 
   // Availability exclusion via $lookup if needed

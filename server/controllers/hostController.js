@@ -1,6 +1,8 @@
 const Booking = require('../models/Booking');
 const HostBlockedDate = require('../models/HostBlockedDate');
 const Property = require('../models/Property');
+const Payment = require('../models/Payment');
+const PlatformSettings = require('../models/PlatformSettings');
 const { AppError } = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -36,17 +38,25 @@ exports.completeOnboarding = asyncHandler(async (req, res) => {
 exports.getOverview = asyncHandler(async (req, res) => {
   const properties = await Property.find({ host: req.user._id }).select('_id isActive approvalStatus');
   const propertyIds = properties.map(property => property._id);
-  const bookings = await Booking.find({
+  const bookingQuery = {
     $or: [{ host: req.user._id }, { property: { $in: propertyIds } }],
-  }).select('property host status totalPrice checkIn checkOut');
-  const completed = bookings.filter(booking => booking.status === 'completed');
-  const feePercent = Number(process.env.PLATFORM_FEE_PERCENT || 10);
+  };
+  const bookings = await Booking.find(bookingQuery).select('_id property host status totalPrice checkIn checkOut');
+  const payments = await Payment.find({
+    booking: { $in: bookings.map(booking => booking._id) },
+    isTest: { $ne: true },
+    status: { $ne: 'failed' },
+  }).select('booking amount');
+  const paidAmounts = new Map(payments.map(payment => [payment.booking.toString(), payment.amount]));
+  const settings = await PlatformSettings.findOne({ key: 'global' });
+  const feePercent = settings?.platformFeePct ?? Number(process.env.PLATFORM_FEE_PERCENT || 10);
   const monthlyRevenue = new Map();
 
-  completed.forEach(booking => {
+  bookings.forEach(booking => {
+    const gross = paidAmounts.get(booking._id.toString());
+    if (gross === undefined) return;
     const month = (booking.checkOut || booking.checkIn).toISOString().slice(0, 7);
-    const current = monthlyRevenue.get(month) || 0;
-    monthlyRevenue.set(month, current + booking.totalPrice);
+    monthlyRevenue.set(month, (monthlyRevenue.get(month) || 0) + gross);
   });
 
   const revenue = [...monthlyRevenue.entries()]

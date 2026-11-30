@@ -4,7 +4,7 @@ const { searchProperties, getPopularDestinations, getTrendingProperties, getFeat
 const protect = require('../middleware/protect');
 const { requireHost } = require('../middleware/requireCapability');
 const validate = require('../middleware/validate');
-const { propertySchema } = require('../validators/propertyValidator');
+const { propertySchema, propertySearchSchema } = require('../validators/propertyValidator');
 const { uploadPropertyImages, normalizePropertyForm } = require('../services/uploadService');
 const { getPropertyReviews } = require('../controllers/reviewController');
 const {
@@ -16,6 +16,7 @@ const {
 } = require('../controllers/propertyController');
 
 const router = express.Router();
+const validateQuery = validate.query(propertySearchSchema);
 
 router.get('/popular-destinations', asyncHandler(getPopularDestinations));
 router.get('/trending', asyncHandler(getTrendingProperties));
@@ -37,6 +38,6 @@ router.get('/:id/availability', asyncHandler(require('../controllers/propertyCon
 router.get('/:id', asyncHandler(getPropertyById));
 
 // Public search endpoint
-router.get('/', asyncHandler(searchProperties));
+router.get('/', validateQuery, asyncHandler(searchProperties));
 
 module.exports = router;

@@ -27,9 +27,9 @@ export const AuthProvider = ({ children }) => {
     fetchMe();
   }, []);
 
-  const login = async (email, password) => {
+  const login = async (email, password, captchaToken) => {
     try {
-      await api.post('/auth/login', { email, password });
+      await api.post('/auth/login', { email, password, captchaToken });
       await refreshUser();
       toast.success('Logged in');
     } catch (err) {

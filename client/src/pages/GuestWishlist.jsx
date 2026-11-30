@@ -15,7 +15,10 @@ export default function GuestWishlist() {
   const remove = async propertyId => {
     try {
       await api.delete(`/wishlist/${propertyId}`);
-      queryClient.invalidateQueries({ queryKey: ['guestWishlist'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['guestWishlist'] }),
+        queryClient.invalidateQueries({ queryKey: ['wishlistStatus'] }),
+      ]);
     } catch (error) {
       toast.error(error.response?.data?.message || 'Could not update your wishlist');
     }
@@ -41,7 +44,7 @@ export default function GuestWishlist() {
             <article className="home-card" key={entry._id}>
               <Link className="home-card-link" to={`/properties/${entry.property._id}`}>
                 <div className="home-card-image">{entry.property.images?.[0] && <img src={getImageUrl(entry.property.images[0])} alt={entry.property.title} loading="lazy" />}</div>
-                <div className="home-card-copy"><p className="home-location"><MapPin size={14} /> {entry.property.location}</p><h3>{entry.property.title}</h3><p className="home-price"><strong>${Number(entry.property.price).toLocaleString()}</strong> <span>/ night</span></p></div>
+                <div className="home-card-copy"><p className="home-location"><MapPin size={14} /> {entry.property.location}</p><h3>{entry.property.title}</h3><p className="home-price"><strong>₹{Number(entry.property.price).toLocaleString()}</strong> <span>/ night</span></p></div>
               </Link>
               <button className="subtle-action" type="button" onClick={() => remove(entry.property._id)}>Remove from wishlist</button>
             </article>
