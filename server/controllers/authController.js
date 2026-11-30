@@ -4,10 +4,24 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
 const { AppError } = require('../utils/AppError');
-const emailService = require('../services/emailService');
+const emailOutbox = require('../services/emailOutbox');
 
 const hashToken = token => crypto.createHash('sha256').update(token).digest('hex');
 const createToken = () => crypto.randomBytes(32).toString('hex');
+const ACCESS_TOKEN_MAX_AGE = 15 * 60 * 1000;
+const REFRESH_TOKEN_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const cookieSecurityOptions = () => ({
+  httpOnly: true,
+  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+  secure: process.env.NODE_ENV === 'production',
+});
+
+const deliverAuthEmail = async job => {
+  const result = await emailOutbox.deliverOutboxItem(job._id);
+  if (result?.status === 'queued' || result?.status === 'failed') {
+    console.error('Authentication email delivery failed; retry is scheduled.');
+  }
+};
 
 const findUserByEmail = (email, excludeId) => {
   const escapedEmail = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -47,6 +61,7 @@ exports.register = asyncHandler(async (req, res, next) => {
   }
 
   const verificationToken = createToken();
+  const verificationExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const user = await User.create({
     name,
     email,
@@ -55,12 +70,16 @@ exports.register = asyncHandler(async (req, res, next) => {
     roles: ['guest'],
     isAdmin: false,
     emailVerificationToken: hashToken(verificationToken),
-    emailVerificationTokenExpires: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    emailVerificationTokenExpires: verificationExpiresAt,
   });
-  const emailResult = await emailService.sendVerificationEmail(user.email, verificationToken);
-  if (emailResult.status !== 'sent') {
-    console.error('Verification email delivery failed:', emailResult.error);
-  }
+  const emailJob = await emailOutbox.enqueueAuthEmail({
+    type: 'email_verification',
+    recipient: user._id,
+    email: user.email,
+    token: verificationToken,
+    expiresAt: verificationExpiresAt,
+  });
+  await deliverAuthEmail(emailJob);
 
   res.status(201).json({ success: true, data: serializeUser(user) });
 });
@@ -83,14 +102,36 @@ exports.login = asyncHandler(async (req, res, next) => {
   const refreshToken = signToken(user._id, '7d', tokenVersion);
 
   res
-    .cookie('accessToken', accessToken, { httpOnly: true, sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', secure: process.env.NODE_ENV === 'production' })
-    .cookie('refreshToken', refreshToken, { httpOnly: true, sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', secure: process.env.NODE_ENV === 'production' })
+    .cookie('accessToken', accessToken, { ...cookieSecurityOptions(), maxAge: ACCESS_TOKEN_MAX_AGE })
+    .cookie('refreshToken', refreshToken, { ...cookieSecurityOptions(), maxAge: REFRESH_TOKEN_MAX_AGE })
     .json({ success: true, data: { accessToken, user: serializeUser(user) } });
 });
 
 // Logout
 exports.logout = asyncHandler(async (req, res) => {
-  res.clearCookie('accessToken').clearCookie('refreshToken').json({ success: true, message: 'Logged out' });
+  const token = req.cookies?.refreshToken || req.cookies?.accessToken;
+  if (token) {
+    let decoded;
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET, { ignoreExpiration: true });
+    } catch (error) {
+      if (!(error instanceof jwt.JsonWebTokenError) || error.message === 'secretOrPublicKey must have a value') {
+        throw error;
+      }
+    }
+
+    if (decoded?.id) {
+      await User.updateOne(
+        { _id: decoded.id, tokenVersion: Number(decoded.tokenVersion || 0) },
+        { $inc: { tokenVersion: 1 } },
+      );
+    }
+  }
+
+  res
+    .clearCookie('accessToken', cookieSecurityOptions())
+    .clearCookie('refreshToken', cookieSecurityOptions())
+    .json({ success: true, message: 'Logged out' });
 });
 
 // Get current user
@@ -110,7 +151,7 @@ exports.refreshToken = asyncHandler(async (req, res) => {
     throw new AppError('Invalid refresh token', 401);
   }
   const newAccess = signToken(user._id, '15m', Number(user.tokenVersion || 0));
-  res.cookie('accessToken', newAccess, { httpOnly: true, sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', secure: process.env.NODE_ENV === 'production' })
+  res.cookie('accessToken', newAccess, { ...cookieSecurityOptions(), maxAge: ACCESS_TOKEN_MAX_AGE })
     .json({ success: true, accessToken: newAccess });
 });
 
@@ -124,13 +165,14 @@ exports.forgotPassword = asyncHandler(async (req, res) => {
     user.resetTokenExpires = new Date(Date.now() + 60 * 60 * 1000);
     await user.save();
 
-    const emailResult = await emailService.sendResetPasswordEmail(email, resetToken);
-    if (emailResult.status !== 'sent') {
-      user.resetToken = undefined;
-      user.resetTokenExpires = undefined;
-      await user.save();
-      console.error('Password reset email delivery failed:', emailResult.error);
-    }
+    const emailJob = await emailOutbox.enqueueAuthEmail({
+      type: 'password_reset',
+      recipient: user._id,
+      email: user.email,
+      token: resetToken,
+      expiresAt: user.resetTokenExpires,
+    });
+    await deliverAuthEmail(emailJob);
   }
   res.json({ success: true, message: 'If that email exists, a reset link was sent' });
 });
@@ -185,20 +227,27 @@ exports.updateProfile = asyncHandler(async (req, res) => {
   }
 
   Object.assign(user, req.body);
+  let emailVerification;
   if (emailChanged) {
-    const verificationToken = createToken();
+    const token = createToken();
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
     user.emailVerified = false;
-    user.emailVerificationToken = hashToken(verificationToken);
-    user.emailVerificationTokenExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    const emailResult = await emailService.sendVerificationEmail(user.email, verificationToken);
-    if (emailResult.status !== 'sent') {
-      user.emailVerificationToken = undefined;
-      user.emailVerificationTokenExpires = undefined;
-      console.error('Verification email delivery failed:', emailResult.error);
-    }
+    user.emailVerificationToken = hashToken(token);
+    user.emailVerificationTokenExpires = expiresAt;
+    emailVerification = { token, expiresAt };
   }
 
   await user.save();
+  if (emailVerification) {
+    const emailJob = await emailOutbox.enqueueAuthEmail({
+      type: 'email_verification',
+      recipient: user._id,
+      email: user.email,
+      token: emailVerification.token,
+      expiresAt: emailVerification.expiresAt,
+    });
+    await deliverAuthEmail(emailJob);
+  }
   res.json({ success: true, data: serializeUser(user) });
 });
 

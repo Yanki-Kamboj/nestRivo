@@ -31,7 +31,15 @@ router.post(
   validate(propertySchema),
   asyncHandler(createProperty)
 );
-router.patch('/:id', protect, requireHost, validate(propertySchema.partial()), asyncHandler(updateMyProperty));
+router.patch(
+  '/:id',
+  protect,
+  requireHost,
+  uploadPropertyImages,
+  normalizePropertyForm,
+  validate(propertySchema.partial()),
+  asyncHandler(updateMyProperty)
+);
 router.delete('/:id', protect, requireHost, asyncHandler(deleteMyProperty));
 router.get('/:propertyId/reviews', asyncHandler(getPropertyReviews));
 router.get('/:id/availability', asyncHandler(require('../controllers/propertyController').getPropertyAvailability));

@@ -7,6 +7,7 @@ const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../app');
 const User = require('../models/User');
+const EmailOutbox = require('../models/EmailOutbox');
 const emailService = require('../services/emailService');
 
 let mongo;
@@ -71,6 +72,22 @@ describe('authentication API flows', () => {
     expect((await User.findById(user._id)).emailVerified).toBe(true);
   });
 
+  test('keeps verification email failures queued with encrypted tokens for retry', async () => {
+    emailService.sendVerificationEmail.mockRejectedValueOnce(new Error('SMTP password leaked'));
+
+    await registerAccount('retry@auth.test');
+
+    const user = await User.findOne({ email: 'retry@auth.test' });
+    const job = await EmailOutbox.findOne({
+      recipient: user._id,
+      type: 'email_verification',
+    }).select('+encryptedToken +tokenDigest');
+    expect(job.status).toBe('queued');
+    expect(job.lastError).toBe('Email delivery failed.');
+    expect(job.encryptedToken).not.toBe(emailService.sendVerificationEmail.mock.calls.at(-1)[1]);
+    expect(user.emailVerificationToken).toBe(job.tokenDigest);
+  });
+
   test('logs in, persists cookie authentication across requests, refreshes, and clears cookies on logout', async () => {
     await registerAccount();
     const login = await request(app)
@@ -78,6 +95,10 @@ describe('authentication API flows', () => {
       .send({ email: 'guest@auth.test', password: 'StayReady9!', captchaToken: 'valid-token' })
       .expect(200);
     const cookies = cookieHeader(login);
+    expect(login.headers['set-cookie']).toEqual(expect.arrayContaining([
+      expect.stringMatching(/accessToken=.*Max-Age=900;.*HttpOnly/),
+      expect.stringMatching(/refreshToken=.*Max-Age=604800;.*HttpOnly/),
+    ]));
 
     await request(app)
       .get('/api/auth/me')
@@ -98,6 +119,15 @@ describe('authentication API flows', () => {
       .expect(200);
     expect(logout.headers['set-cookie'].join(';')).toMatch(/accessToken=;/);
     expect(logout.headers['set-cookie'].join(';')).toMatch(/refreshToken=;/);
+    await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', cookies)
+      .expect(401);
+    await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .expect(401);
   });
 
   test('rejects incorrect credentials after CAPTCHA verification', async () => {

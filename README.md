@@ -17,7 +17,7 @@ npm run migrate:capabilities
 - **Frontend:** React 18, Vite, TailwindCSS, React‑Router, TanStack Query, Framer Motion
 - **Backend:** Node.js, Express, Mongoose, JWT authentication, Socket.IO, Supertest, Jest
 - **Database:** MongoDB Atlas (or local MongoDB for development)
-- **File storage:** Local uploads for development; durable object storage is needed for production
+- **File storage:** Local uploads for development; Cloudinary-backed durable storage in production
 - **Payments:** Not integrated; displayed refund amounts are simulated and no money is moved
 - **Hosting:** Client – Netlify (SPA redirect). Server – Render (or Railway) with health‑check endpoint.
 
@@ -76,8 +76,12 @@ Create `.env` files for both client and server based on the examples provided:
 ```
 MONGODB_URI=your‑mongodb‑atlas‑connection‑string
 JWT_SECRET=generate‑a‑random‑secret‑of‑at‑least‑32‑bytes
+EMAIL_OUTBOX_ENCRYPTION_KEY=generate‑a-separate-random‑secret-of-at-least‑32‑bytes
 CLIENT_URL=https://your‑client‑domain.netlify.app
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA # Local testing only
+CLOUDINARY_CLOUD_NAME=...
+CLOUDINARY_API_KEY=...
+CLOUDINARY_API_SECRET=...
 SMTP_HOST=...
 SMTP_PORT=...
 SMTP_USER=...
@@ -94,11 +98,14 @@ VITE_TURNSTILE_SITE_KEY=1x00000000000000000000AA # Local testing only
 ### Authentication protections
 The environment examples use Cloudflare's public test keys, which work on localhost. In production, replace both with your own Turnstile site and secret keys; never use the test secret in production or commit your real secret. The login endpoint verifies the token server-side and limits each IP to five sign-in attempts per 15 minutes. New passwords must be at least 8 characters and include a lowercase letter, an uppercase letter, a number, and a special character; passwords are limited to 72 UTF-8 bytes for bcrypt compatibility. When deployed behind a reverse proxy, set `TRUST_PROXY_HOPS` to the number of trusted proxy hops so IP-based limits use the client IP.
 
+Authentication uses JWTs in HTTP-only cookies, not Express Sessions. Access cookies last 15 minutes and refresh cookies last 7 days; production cookies use `Secure` and `SameSite=None` for cross-site client/API deployments. Logging out increments the account's token version in MongoDB, invalidating all of that user's active cookies across backend instances. Password changes and resets also invalidate existing tokens. Production requires a strong `JWT_SECRET` and HTTPS.
+
 ## MongoDB Atlas
 Create a free Atlas cluster, add a DB user, whitelist IPs, and use the connection string in `MONGODB_URI`.
+Booking, cancellation, confirmation, and availability mutations use MongoDB transactions and therefore require a replica set or sharded cluster. Atlas provides this topology. Local development should use a replica set (the server example URI includes `replicaSet=rs0`); standalone MongoDB can serve reads but those mutations return HTTP 503.
 
 ## Listing photo uploads
-Hosts can add up to five JPG, PNG, or WebP photos from a phone or computer when creating a listing. During local development, image files are stored under the ignored `uploads/` directory and served by the API. Cloudinary or another durable object-storage integration is not configured yet; add one before deploying to an ephemeral server filesystem.
+Hosts can add up to five JPG, PNG, or WebP photos from a phone or computer when creating a listing. File signatures are checked server-side. Local development uses the ignored `uploads/` directory when Cloudinary variables are absent; production requires `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`. MongoDB retains image URLs and provider asset IDs so replaced/deleted owned listings can clean up their Cloudinary assets. Existing listing URL records remain readable; historical local files are not automatically migrated.
 
 ## Seeding the Database
 **Do not run the seed script against an existing or production database.** The current script deletes listings belonging to a hard-coded host before seeding demo data, and its demo credentials are not suitable for real users. The seed behavior must be reviewed before it is safe to use.
@@ -125,10 +132,15 @@ Client runs on `http://localhost:5173` and proxies API requests to `http://local
 npm run lint
 
 # Backend tests
-cd server && npm test
+npm test --prefix server -- --runInBand
 
+# Frontend tests
+npm test --prefix client
+
+# Production frontend build
+npm run build --prefix client
 ```
-The server has Jest tests. No frontend test suite is configured; `npm test --prefix client` currently reports that there are no tests.
+The backend uses Jest and MongoDB Memory Server replica sets for transaction/concurrency tests. The frontend uses Vitest, React Testing Library, and jsdom.
 
 ## Building for Production
 ```bash
@@ -150,10 +162,11 @@ cd server && npm start
 1. Add a **Web Service** pointing to the `server` directory.
 2. Build command: `npm install && npm run lint`.
 3. Start command: `npm start` (runs `node server.js`).
-4. Health‑check endpoint: `GET /api/health` returns HTTP 200 with `{success:true,message:"OK"}` when MongoDB is connected, or HTTP 503 when it is unavailable.
+4. Health‑check endpoint: `GET /api/health` returns HTTP 200 when MongoDB is connected, or HTTP 503 when it is unavailable.
 5. Set all environment variables in the Render dashboard (same as `.env.example`).
 6. Configure CORS to allow the Netlify domain (`origin: https://your‑site.netlify.app`).
 7. Enable **Always Use HTTPS**.
+8. Use a replica-set or sharded MongoDB URI, configure real Cloudinary and Turnstile credentials, and set a random `JWT_SECRET` of at least 32 bytes.
 
 There is no default admin account in a fresh database. The repository has an admin-creation script, but there are no admin dashboard/API routes. Create an admin only for controlled local use:
 ```powershell
@@ -172,18 +185,17 @@ try {
 If `ADMIN_EMAIL` belongs to an existing account, enter that account's current password to promote it while retaining its guest/host access. Otherwise, a new admin account is created and requires a 12-character minimum password. This local command only works when no admin already exists; ordinary registration cannot grant admin privileges.
 
 ## Booking email delivery
-Configure the server's `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` variables to enable real transactional email. Without SMTP settings, development sends are previewed in the server log; production rejects fallback delivery and reports the email failure. Booking database updates still succeed when delivery fails, and each attempt is retained in `booking.emailNotifications`.
+Configure the server's `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` variables to enable real transactional email. Without SMTP settings, development logs only a preview subject and marks delivery as skipped; production records a failure rather than claiming delivery. Booking status changes and unique email-outbox jobs are committed together; actual SMTP delivery occurs afterward and cannot roll back the booking. Booking, verification, and password-reset emails are retried up to five times with exponential backoff by a MongoDB-backed worker. The outbox records attempt counts and the latest safe error; booking delivery status is also reflected in `booking.emailNotifications`. Reset/verification tokens are encrypted at rest using `EMAIL_OUTBOX_ENCRYPTION_KEY`. Unique job keys prevent duplicate enqueue; SMTP remains at-least-once, so a process crash after provider acceptance but before the success record can cause a retry duplicate.
 
 The implemented lifecycle emails cover booking requests, confirmations, rejections, and cancellations. Configure `CLIENT_URL` so email buttons link to the deployed frontend.
 
 ## Known Limitations
-- Booking date conflict checks are not atomic across concurrent requests; production booking needs a transaction or equivalent reservation mechanism backed by a MongoDB replica set.
+- Booking conflicts are serialized by an atomic per-property write inside transactions. The automated test suite verifies simultaneous requests on an in-memory replica set; a deployment-specific Atlas concurrency test is still required before launch.
 - Payment processing and a refund provider are not implemented; cancellation refunds are simulated.
 - No admin dashboard/API is implemented.
-- Listing photos are uploaded locally during development; configure durable object storage before deploying to an ephemeral filesystem.
-- Install production SMTP credentials to send lifecycle emails; email-provider failures are recorded but are not retried automatically.
-- Dependency audits report unresolved advisories. Review the audit report before deployment; major upgrades were not applied automatically.
-- Frontend automated tests and full production-domain end-to-end testing remain to be done.
+- Real Cloudinary uploads/deletions and SMTP delivery must be verified with production credentials; those external services are mocked or unavailable in local tests.
+- JWT logout invalidates all active login tokens for the account rather than only one device.
+- Production-domain browser testing, production HTTPS/cookie behavior, backups, and monitoring remain manual deployment tasks.
 
 ---
 *Happy coding!*

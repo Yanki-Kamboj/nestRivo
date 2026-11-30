@@ -3,35 +3,15 @@ const Property = require('../models/Property');
 const Booking = require('../models/Booking');
 const HostBlockedDate = require('../models/HostBlockedDate');
 const Wishlist = require('../models/Wishlist');
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
 const asyncHandler = require('../utils/asyncHandler');
 const { AppError } = require('../utils/AppError');
-
-const uploadDirectory = path.resolve(__dirname, '../../uploads');
-const imageFormats = {
-  'image/jpeg': {
-    extension: '.jpg',
-    matches: buffer => buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff,
-  },
-  'image/png': {
-    extension: '.png',
-    matches: buffer => buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
-  },
-  'image/webp': {
-    extension: '.webp',
-    matches: buffer => buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP',
-  },
-};
-
-const removeUploadedFiles = async files => {
-  const results = await Promise.allSettled(files.map(file => fs.promises.unlink(file)));
-  const errors = results
-    .filter(result => result.status === 'rejected' && result.reason.code !== 'ENOENT')
-    .map(result => result.reason);
-  if (errors.length) throw new AggregateError(errors, 'Could not clean up uploaded photos');
-};
+const acquirePropertyBookingLock = require('../services/propertyBookingLock');
+const withMongoTransaction = require('../services/mongoTransaction');
+const {
+  cleanupImageAssets,
+  getPropertyImageAssets,
+  uploadImages,
+} = require('../services/imageStorage');
 
 /** Helper to build filter object (same as in Phase 9) */
 const buildFilters = (q) => {
@@ -163,41 +143,23 @@ exports.getPropertyById = asyncHandler(async (req, res) => {
 
 exports.createProperty = asyncHandler(async (req, res) => {
   const files = req.files || [];
-  const imagePaths = files.map(file => {
-    const format = imageFormats[file.mimetype];
-    if (!format || !format.matches(file.buffer)) {
-      throw new AppError('One or more photos are not valid JPG, PNG, or WebP images.', 400);
-    }
-    const filename = `${crypto.randomBytes(16).toString('hex')}${format.extension}`;
-    return {
-      path: path.join(uploadDirectory, filename),
-      url: `/api/uploads/${filename}`,
-      buffer: file.buffer,
-    };
-  });
-  const writtenFiles = [];
+  const imageAssets = await uploadImages(files);
   let property;
 
   try {
-    await fs.promises.mkdir(uploadDirectory, { recursive: true });
-    for (const image of imagePaths) {
-      writtenFiles.push(image.path);
-      await fs.promises.writeFile(image.path, image.buffer, { flag: 'wx' });
-    }
-
     property = await Property.create({
       ...req.body,
-      images: imagePaths.map(image => image.url),
+      images: imageAssets.map(image => image.url),
+      imageAssets,
       host: req.user._id,
       approvalStatus: 'approved',
       isActive: true,
     });
   } catch (error) {
-    try {
-      await removeUploadedFiles(writtenFiles);
-    } catch (cleanupError) {
-      console.error('Failed to clean up listing photos after an upload error:', cleanupError);
-    }
+    const cleanupErrors = await cleanupImageAssets(imageAssets);
+    cleanupErrors.forEach(cleanupError => {
+      console.error('Failed to clean up a listing photo after a property save error:', cleanupError.message);
+    });
     throw error;
   }
 
@@ -208,25 +170,66 @@ exports.updateMyProperty = asyncHandler(async (req, res) => {
   const property = await Property.findOne({ _id: req.params.id, host: req.user._id });
   if (!property) throw new AppError('Property not found', 404);
 
-  Object.assign(property, req.body);
-  await property.save();
+  const { replaceImages, ...propertyFields } = req.body;
+  const files = req.files || [];
+  const newAssets = await uploadImages(files);
+  const currentImages = property.images || [];
+  if (!replaceImages && currentImages.length + newAssets.length > 5) {
+    const cleanupErrors = await cleanupImageAssets(newAssets);
+    cleanupErrors.forEach(error => console.error('Failed to clean up an unused listing photo:', error.message));
+    throw new AppError('A listing can include up to 5 photos.', 400);
+  }
+
+  const oldAssets = replaceImages ? getPropertyImageAssets(property) : [];
+  Object.assign(property, propertyFields);
+  if (replaceImages || newAssets.length) {
+    property.images = replaceImages
+      ? newAssets.map(asset => asset.url)
+      : [...currentImages, ...newAssets.map(asset => asset.url)];
+    property.imageAssets = replaceImages
+      ? newAssets
+      : [...(property.imageAssets || []), ...newAssets];
+  }
+
+  try {
+    await property.save();
+  } catch (error) {
+    const cleanupErrors = await cleanupImageAssets(newAssets);
+    cleanupErrors.forEach(cleanupError => {
+      console.error('Failed to clean up a listing photo after a property update error:', cleanupError.message);
+    });
+    throw error;
+  }
+
+  const retainedUrls = new Set(property.images);
+  const cleanupErrors = await cleanupImageAssets(oldAssets.filter(asset => !retainedUrls.has(asset.url)));
+  cleanupErrors.forEach(error => {
+    console.error(`Failed to clean up a replaced listing photo for property ${property._id}:`, error.message);
+  });
   res.json({ success: true, data: property });
 });
 
 exports.deleteMyProperty = asyncHandler(async (req, res) => {
-  const property = await Property.findOne({ _id: req.params.id, host: req.user._id });
-  if (!property) throw new AppError('Property not found', 404);
+  let propertyAssets = [];
+  await withMongoTransaction(async session => {
+    const property = await acquirePropertyBookingLock(req.params.id, session, req.user._id);
+    if (!property) throw new AppError('Property not found', 404);
+    propertyAssets = getPropertyImageAssets(property);
 
-  const hasBookingHistory = await Booking.exists({ property: property._id });
-  if (hasBookingHistory) {
-    throw new AppError('Properties with booking history cannot be removed. Pause the listing instead.', 409);
-  }
+    const hasBookingHistory = await Booking.exists({ property: property._id }).session(session);
+    if (hasBookingHistory) {
+      throw new AppError('Properties with booking history cannot be removed. Pause the listing instead.', 409);
+    }
 
-  await Promise.all([
-    HostBlockedDate.deleteMany({ property: property._id }),
-    Wishlist.deleteMany({ property: property._id }),
-    Property.deleteOne({ _id: property._id }),
-  ]);
+    await HostBlockedDate.deleteMany({ property: property._id }, { session });
+    await Wishlist.deleteMany({ property: property._id }, { session });
+    const deleted = await Property.deleteOne({ _id: property._id, host: req.user._id }, { session });
+    if (!deleted.deletedCount) throw new AppError('Property not found', 404);
+  });
+  const cleanupErrors = await cleanupImageAssets(propertyAssets);
+  cleanupErrors.forEach(error => {
+    console.error(`Failed to clean up a deleted listing photo for property ${req.params.id}:`, error.message);
+  });
   res.json({ success: true, message: 'Property removed' });
 });
 

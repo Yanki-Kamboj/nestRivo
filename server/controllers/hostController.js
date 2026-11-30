@@ -5,6 +5,8 @@ const Payment = require('../models/Payment');
 const PlatformSettings = require('../models/PlatformSettings');
 const { AppError } = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
+const acquirePropertyBookingLock = require('../services/propertyBookingLock');
+const withMongoTransaction = require('../services/mongoTransaction');
 
 exports.completeOnboarding = asyncHandler(async (req, res) => {
   const user = req.user;
@@ -101,23 +103,26 @@ exports.addBlockedDate = asyncHandler(async (req, res) => {
     throw new AppError('Choose a valid date range', 400);
   }
 
-  const property = await Property.findOne({ _id: propertyId, host: req.user._id }).select('_id');
-  if (!property) throw new AppError('Property not found', 404);
+  const blockedDate = await withMongoTransaction(async session => {
+    const property = await acquirePropertyBookingLock(propertyId, session, req.user._id);
+    if (!property) throw new AppError('Property not found', 404);
 
-  const bookingConflict = await Booking.exists({
-    property: property._id,
-    status: { $in: ['pending', 'confirmed'] },
-    checkIn: { $lt: endDate },
-    checkOut: { $gt: startDate },
-  });
-  if (bookingConflict) throw new AppError('Dates overlap an existing booking', 409);
+    const bookingConflict = await Booking.exists({
+      property: property._id,
+      status: { $in: ['pending', 'confirmed'] },
+      checkIn: { $lt: endDate },
+      checkOut: { $gt: startDate },
+    }).session(session);
+    if (bookingConflict) throw new AppError('Dates overlap an existing booking', 409);
 
-  const blockedDate = await HostBlockedDate.create({
-    property: property._id,
-    start: startDate,
-    end: endDate,
-    reason,
-    createdBy: req.user._id,
+    const [createdBlockedDate] = await HostBlockedDate.create([{
+      property: property._id,
+      start: startDate,
+      end: endDate,
+      reason,
+      createdBy: req.user._id,
+    }], { session });
+    return createdBlockedDate;
   });
   res.status(201).json({ success: true, data: blockedDate });
 });

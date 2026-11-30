@@ -33,6 +33,8 @@ const normalizePropertyForm = (req, res, next) => {
       .map(amenity => amenity.trim())
       .filter(Boolean);
   }
+  if (req.body.replaceImages === 'true') req.body.replaceImages = true;
+  if (req.body.replaceImages === 'false') req.body.replaceImages = false;
   next();
 };
 

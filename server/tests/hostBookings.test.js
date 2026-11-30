@@ -1,12 +1,13 @@
 const request = require('supertest');
 const mongoose = require('mongoose');
-const { MongoMemoryServer } = require('mongodb-memory-server');
+const { MongoMemoryReplSet } = require('mongodb-memory-server');
 const jwt = require('jsonwebtoken');
 const app = require('../app');
 const User = require('../models/User');
 const Property = require('../models/Property');
 const Booking = require('../models/Booking');
 const Notification = require('../models/Notification');
+const EmailOutbox = require('../models/EmailOutbox');
 
 let mongo;
 let host;
@@ -17,7 +18,7 @@ let property;
 
 beforeAll(async () => {
   process.env.JWT_SECRET = 'testsecret';
-  mongo = await MongoMemoryServer.create();
+  mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   await mongoose.connect(mongo.getUri(), { dbName: 'host-bookings-test' });
 
   host = await User.create({
@@ -173,4 +174,28 @@ test('a guest cannot cancel a booking owned by another guest', async () => {
     .send({ reason: 'try another account' })
     .expect(404);
   expect((await Booking.findById(booking._id)).status).toBe('confirmed');
+});
+
+test('a guest can cancel their booking and queues cancellation emails without blocking the update', async () => {
+  const booking = await Booking.create({
+    property: property._id,
+    guest: guest._id,
+    host: host._id,
+    checkIn: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000),
+    checkOut: new Date(Date.now() + 12 * 24 * 60 * 60 * 1000),
+    guestsCount: 1,
+    totalPrice: 200,
+    bookingReference: 'NR-GUEST-CANCEL',
+    status: 'pending',
+  });
+
+  await request(app)
+    .patch(`/api/bookings/${booking._id}/cancel`)
+    .set('Authorization', `Bearer ${guestToken}`)
+    .send({ reason: 'Plans changed' })
+    .expect(200);
+
+  expect((await Booking.findById(booking._id)).status).toBe('cancelled');
+  const emails = await EmailOutbox.find({ booking: booking._id });
+  expect(emails).toHaveLength(2);
 });

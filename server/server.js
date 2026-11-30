@@ -3,16 +3,23 @@ const mongoose = require('mongoose');
 require('dotenv').config();
 const app = require('./app');
 const connectDB = require('./config/db');
+const { validateImageStorageConfig } = require('./services/imageStorage');
+const emailOutbox = require('./services/emailOutbox');
 
 const PORT = process.env.PORT || 5000;
 if (process.env.NODE_ENV === 'production' && Buffer.byteLength(process.env.JWT_SECRET || '', 'utf8') < 32) {
   throw new Error('JWT_SECRET must be at least 32 bytes in production.');
 }
+if (process.env.NODE_ENV === 'production' && Buffer.byteLength(process.env.EMAIL_OUTBOX_ENCRYPTION_KEY || '', 'utf8') < 32) {
+  throw new Error('EMAIL_OUTBOX_ENCRYPTION_KEY must be at least 32 bytes in production.');
+}
+validateImageStorageConfig();
 
 const server = http.createServer(app);
 
 const start = async () => {
   await connectDB();
+  emailOutbox.startEmailOutboxWorker();
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
   });
@@ -23,12 +30,15 @@ const shutdown = signal => {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`${signal} received; closing server.`);
+  const stopWorker = () => emailOutbox.stopEmailOutboxWorker();
 
   if (!server.listening) {
-    mongoose.disconnect().catch(error => {
-      console.error('MongoDB disconnect failed:', error.message);
-      process.exitCode = 1;
-    });
+    stopWorker()
+      .then(() => mongoose.disconnect())
+      .catch(error => {
+        console.error('Service shutdown failed:', error.message);
+        process.exitCode = 1;
+      });
     return;
   }
 
@@ -38,9 +48,10 @@ const shutdown = signal => {
       process.exitCode = 1;
     }
     try {
+      await stopWorker();
       await mongoose.disconnect();
-    } catch (disconnectError) {
-      console.error('MongoDB disconnect failed:', disconnectError.message);
+    } catch (shutdownError) {
+      console.error('Service shutdown failed:', shutdownError.message);
       process.exitCode = 1;
     }
   });

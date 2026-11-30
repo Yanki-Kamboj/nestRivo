@@ -1,6 +1,12 @@
 const mongoose = require('mongoose');
 const slugify = require('slugify');
 
+const imageAssetSchema = new mongoose.Schema({
+  url: { type: String, required: true },
+  publicId: { type: String },
+  provider: { type: String, enum: ['cloudinary', 'local'], required: true },
+}, { _id: false });
+
 const propertySchema = new mongoose.Schema({
   title: { type: String, required: true },
   description: { type: String, required: true },
@@ -10,8 +16,10 @@ const propertySchema = new mongoose.Schema({
   slug: { type: String, unique: true },
   category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category' },
   host: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  bookingLockVersion: { type: Number, default: 0, select: false },
   amenities: [{ type: String }],
   images: [{ type: String }],
+  imageAssets: { type: [imageAssetSchema], default: [] },
   bedrooms: { type: Number, min: 0, default: 1 },
   bathrooms: { type: Number, min: 0, default: 1 },
   type: { type: String, trim: true },

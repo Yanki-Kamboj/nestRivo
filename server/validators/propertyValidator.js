@@ -8,6 +8,7 @@ const propertySchema = z.object({
   maxGuests: z.coerce.number().int().min(1).max(50).default(2),
   amenities: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
   isActive: z.boolean().optional(),
+  replaceImages: z.boolean().optional(),
 }).strict();
 
 const booleanQueryValue = z.enum(['true', 'false']).optional();

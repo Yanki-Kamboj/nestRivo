@@ -6,6 +6,9 @@ const createTransport = () => {
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 587),
     secure: String(process.env.SMTP_SECURE || 'false') === 'true',
+    connectionTimeout: 15 * 1000,
+    greetingTimeout: 15 * 1000,
+    socketTimeout: 30 * 1000,
     auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
   });
 };
@@ -19,8 +22,8 @@ const send = async (to, subject, title, lines, actionUrl, actionLabel = 'View re
   const transport = createTransport();
   if (!transport) {
     if (process.env.NODE_ENV === 'production') return { status: 'failed', error: 'SMTP is not configured' };
-    console.info(`[email preview] ${subject} -> ${to}${actionUrl ? ` (${actionUrl})` : ''}`);
-    return { status: 'sent', preview: true };
+    console.info(`[email preview] ${subject}`);
+    return { status: 'skipped', error: 'SMTP is not configured in development', preview: true };
   }
   try {
     await transport.sendMail({
@@ -39,7 +42,13 @@ const send = async (to, subject, title, lines, actionUrl, actionLabel = 'View re
     });
     return { status: 'sent' };
   } catch (error) {
-    return { status: 'failed', error: error.message };
+    const code = error?.code;
+    if (code === 'EAUTH') return { status: 'failed', error: 'SMTP authentication failed.' };
+    if (['ECONNECTION', 'ETIMEDOUT', 'ECONNREFUSED', 'ESOCKET'].includes(code)) {
+      return { status: 'failed', error: 'SMTP connection failed.' };
+    }
+    if (code === 'EENVELOPE') return { status: 'failed', error: 'SMTP rejected the message recipient.' };
+    return { status: 'failed', error: 'SMTP delivery failed.' };
   }
 };
 

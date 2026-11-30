@@ -7,6 +7,14 @@ const connectDB = async () => {
   try {
     if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is required.');
     const conn = await mongoose.connect(process.env.MONGODB_URI);
+    const topology = await conn.connection.db.admin().command({ hello: 1 });
+    const supportsTransactions = Boolean(topology.setName || topology.msg === 'isdbgrid');
+    if (!supportsTransactions && process.env.NODE_ENV === 'production') {
+      throw new Error('Production MongoDB must be a replica set or sharded cluster to support booking transactions.');
+    }
+    if (!supportsTransactions) {
+      console.warn('MongoDB is standalone; booking and availability mutations require replica-set support.');
+    }
     console.log(`MongoDB connected: ${conn.connection.host}`);
   } catch (err) {
     console.error('MongoDB connection error:', err.message);
