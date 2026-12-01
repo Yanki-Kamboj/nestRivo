@@ -77,7 +77,27 @@ exports.searchProperties = asyncHandler(async (req, res) => {
         as: 'conflicts',
       },
     });
-    pipeline.push({ $match: { conflicts: { $size: 0 } } });
+    pipeline.push({
+      $lookup: {
+        from: 'hostblockeddates',
+        let: { propId: '$_id' },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$property', '$$propId'] },
+                  { $lt: ['$start', checkOut] },
+                  { $gt: ['$end', checkIn] },
+                ],
+              },
+            },
+          },
+        ],
+        as: 'blockedConflicts',
+      },
+    });
+    pipeline.push({ $match: { conflicts: { $size: 0 }, blockedConflicts: { $size: 0 } } });
   }
 
   // Sorting

@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Link, Routes, Route } from 'react-router-dom';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Signup from './pages/Signup';
@@ -17,11 +17,24 @@ import ResetPassword from './pages/ResetPassword';
 import VerifyEmail from './pages/VerifyEmail';
 import ResendVerification from './pages/ResendVerification';
 
+const Unauthorized = () => (
+  <main className="dashboard-page">
+    <div className="dashboard-state">
+      <h1>Access denied</h1>
+      <p>You do not have permission to view this page.</p>
+      <p><Link to="/dashboard">Return to dashboard</Link> · <Link to="/">Browse homes</Link></p>
+    </div>
+  </main>
+);
+
 // Simple 404 component
 const NotFound = () => (
-  <div className="flex h-screen items-center justify-center">
-    <h1 className="text-2xl font-bold">404 – Page Not Found</h1>
-  </div>
+  <main className="dashboard-page">
+    <div className="dashboard-state">
+      <h1>404 – Page Not Found</h1>
+      <p><Link to="/">Back to home</Link></p>
+    </div>
+  </main>
 );
 
 export default function App() {
@@ -48,6 +61,7 @@ export default function App() {
             <Route path="/host/properties/new" element={<HostPropertyForm />} />
           </Route>
         </Route>
+        <Route path="/unauthorized" element={<Unauthorized />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </BrowserRouter>

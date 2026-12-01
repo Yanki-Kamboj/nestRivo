@@ -44,12 +44,12 @@ beforeAll(async () => {
     price: 100,
     host: host._id,
   });
-});
+}, 30000);
 
 afterAll(async () => {
   await mongoose.disconnect();
   await mongo.stop();
-});
+}, 30000);
 
 test('host can load pending requests without guest contact details', async () => {
   await Booking.create({

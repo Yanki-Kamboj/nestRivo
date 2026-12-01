@@ -22,16 +22,19 @@ beforeAll(async () => {
   await mongoose.connect(mongo.getUri(), { dbName: 'auth-flows-test' });
   jest.spyOn(emailService, 'sendVerificationEmail').mockResolvedValue({ status: 'sent' });
   jest.spyOn(emailService, 'sendResetPasswordEmail').mockResolvedValue({ status: 'sent' });
+  jest.spyOn(emailService, 'sendPasswordResetConfirmationEmail').mockResolvedValue({ status: 'sent' });
 });
 
 beforeEach(async () => {
   await User.deleteMany({});
+  await EmailOutbox.deleteMany({});
   loginLimiter.resetKey('::ffff:127.0.0.1');
   loginLimiter.resetKey('127.0.0.1');
   loginLimiter.resendVerificationLimiter.resetKey('::ffff:127.0.0.1');
   loginLimiter.resendVerificationLimiter.resetKey('127.0.0.1');
   emailService.sendVerificationEmail.mockClear();
   emailService.sendResetPasswordEmail.mockClear();
+  emailService.sendPasswordResetConfirmationEmail.mockClear();
   global.fetch = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ success: true }),
@@ -65,6 +68,42 @@ const cookieHeader = response => response.headers['set-cookie']
   .join('; ');
 
 describe('authentication API flows', () => {
+  test('reconciles a conflicting legacy email outbox index and delivers mixed-case user auth emails', async () => {
+    await EmailOutbox.init();
+    await EmailOutbox.collection.dropIndex('booking_1_type_1_recipient_1').catch(() => {});
+    await EmailOutbox.collection.createIndex(
+      { booking: 1, type: 1, recipient: 1 },
+      { name: 'booking_1_type_1_recipient_1', unique: true },
+    );
+
+    await registerAccount('mixed@auth.test', false);
+    await User.updateOne({ email: 'mixed@auth.test' }, { $set: { email: 'Mixed@Auth.Test' } });
+
+    await request(app)
+      .post('/api/auth/resend-verification')
+      .send({ email: 'mixed@auth.test' })
+      .expect(200);
+
+    const verificationToken = emailService.sendVerificationEmail.mock.calls.at(-1)[1];
+    expect(emailService.sendVerificationEmail.mock.calls.at(-1)[0]).toBe('mixed@auth.test');
+    await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: verificationToken })
+      .expect(200);
+
+    await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: 'mixed@auth.test' })
+      .expect(200);
+
+    expect(emailService.sendResetPasswordEmail).toHaveBeenCalledTimes(1);
+    const resetToken = emailService.sendResetPasswordEmail.mock.calls[0][1];
+    await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token: resetToken, newPassword: 'MixedCase9!' })
+      .expect(200);
+  });
+
   test('reports account creation when verification email cannot be queued', async () => {
     jest.spyOn(emailOutbox, 'enqueueAuthEmail').mockRejectedValueOnce(new Error('Outbox unavailable'));
 
@@ -284,6 +323,9 @@ describe('authentication API flows', () => {
       .post('/api/auth/reset-password')
       .send({ token: resetToken, newPassword: 'NewPassword8!' })
       .expect(200);
+    expect(emailService.sendPasswordResetConfirmationEmail).toHaveBeenCalledWith('guest@auth.test');
+    const confirmationJob = await EmailOutbox.findOne({ type: 'password_reset_confirmation' });
+    expect(confirmationJob?.status).toBe('sent');
     await request(app)
       .post('/api/auth/reset-password')
       .send({ token: resetToken, newPassword: 'AnotherPassword7!' })

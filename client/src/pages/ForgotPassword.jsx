@@ -5,17 +5,26 @@ import api from '../api/axios';
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
   const submit = async event => {
     event.preventDefault();
+    const trimmed = email.trim();
+    if (!trimmed) {
+      setErrorMessage('Enter your email address');
+      return;
+    }
+    setErrorMessage('');
     setIsSubmitting(true);
     try {
-      await api.post('/auth/forgot-password', { email });
+      await api.post('/auth/forgot-password', { email: trimmed });
       setSubmitted(true);
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Could not request a password reset');
+      const message = error.response?.data?.message || 'Could not request a password reset';
+      setErrorMessage(message);
+      toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
@@ -42,10 +51,16 @@ export default function ForgotPassword() {
                     type="email"
                     autoComplete="email"
                     maxLength={254}
+                    placeholder="you@example.com"
                     value={email}
-                    onChange={event => setEmail(event.target.value)}
+                    onChange={event => {
+                      setEmail(event.target.value);
+                      if (errorMessage) setErrorMessage('');
+                    }}
+                    aria-invalid={Boolean(errorMessage)}
                     required
                   />
+                  {errorMessage && <p className="field-error" role="alert">{errorMessage}</p>}
                 </div>
                 <button className="sign-in-button" type="submit" disabled={isSubmitting}>
                   {isSubmitting ? 'Sending…' : 'Send reset link'}

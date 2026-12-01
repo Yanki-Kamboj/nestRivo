@@ -55,7 +55,7 @@ beforeAll(async () => {
   });
   hostToken = jwt.sign({ id: host._id }, process.env.JWT_SECRET);
   otherHostToken = jwt.sign({ id: otherHost._id }, process.env.JWT_SECRET);
-});
+}, 30000);
 
 beforeEach(async () => {
   await Property.deleteMany({});
@@ -66,7 +66,7 @@ beforeEach(async () => {
 afterAll(async () => {
   await mongoose.disconnect();
   await mongo.stop();
-});
+}, 30000);
 
 const createListing = (publicId = 'listing/first', error) => {
   uploadMock(publicId, error);

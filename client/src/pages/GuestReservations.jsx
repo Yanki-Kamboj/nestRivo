@@ -84,7 +84,7 @@ export default function GuestReservations() {
         <div className="reservation-list">
           {filtered.map(booking => (
             <article className="reservation-card" key={booking._id}>
-              {booking.property?.images?.[0] ? <img src={getImageUrl(booking.property.images[0])} alt="" /> : <div className="reservation-image-placeholder"><MapPin size={20} /></div>}
+              {booking.property?.images?.[0] ? <img src={getImageUrl(booking.property.images[0])} alt="" loading="lazy" /> : <div className="reservation-image-placeholder"><MapPin size={20} /></div>}
               <div><h2>{booking.property?.title || 'Stay'}</h2><p><MapPin size={14} /> {booking.property?.location}</p><p><CalendarDays size={14} /> {new Date(booking.checkIn).toLocaleDateString()} – {new Date(booking.checkOut).toLocaleDateString()}</p><p>{booking.guestsCount || 1} guest(s) · ₹{Number(booking.totalPrice).toFixed(2)} · {booking.bookingReference}</p></div>
               <span className={`listing-status status-${booking.status}`}>{booking.status}</span>
               <div className="reservation-card-actions"><Link className="subtle-action" to={`/reservations/${booking._id}`}>View details</Link>{booking.status === 'confirmed' && <Link className="subtle-action" to={`/reservations/${booking._id}`}>Contact host</Link>}</div>

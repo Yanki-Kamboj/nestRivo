@@ -106,7 +106,7 @@ export default function PropertyDetails() {
           </button>
         </div>
         <div className="property-photo-grid">
-          {property.images?.slice(0, 5).map((image, index) => <img key={`${image}-${index}`} src={getImageUrl(image)} alt={`${property.title} ${index + 1}`} />)}
+          {property.images?.slice(0, 5).map((image, index) => <img key={`${image}-${index}`} src={getImageUrl(image)} alt={`${property.title} ${index + 1}`} loading={index === 0 ? 'eager' : 'lazy'} />)}
           {!property.images?.length && <div className="property-photo-empty">Photos coming soon</div>}
         </div>
         <div className="property-detail-columns">

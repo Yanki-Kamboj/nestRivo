@@ -1,10 +1,12 @@
 const http = require('http');
+const path = require('path');
 const mongoose = require('mongoose');
-require('dotenv').config();
+require('dotenv').config({ path: path.resolve(__dirname, '.env') });
 const app = require('./app');
 const connectDB = require('./config/db');
 const { validateImageStorageConfig } = require('./services/imageStorage');
 const emailOutbox = require('./services/emailOutbox');
+const emailService = require('./services/emailService');
 
 const PORT = process.env.PORT || 5000;
 if (process.env.NODE_ENV === 'production' && Buffer.byteLength(process.env.JWT_SECRET || '', 'utf8') < 32) {
@@ -19,6 +21,12 @@ const server = http.createServer(app);
 
 const start = async () => {
   await connectDB();
+  const smtpStatus = await emailService.verifySmtpConnection();
+  if (smtpStatus.ok) {
+    console.info(`SMTP connected (${process.env.SMTP_HOST}:${process.env.SMTP_PORT || 587})`);
+  } else {
+    console.warn(`SMTP not active: ${smtpStatus.error}`);
+  }
   emailOutbox.startEmailOutboxWorker();
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);

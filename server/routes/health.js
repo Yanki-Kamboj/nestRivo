@@ -5,9 +5,9 @@ const router = express.Router();
 router.get('/', (req, res) => {
   const connected = mongoose.connection.readyState === 1;
   const smtpConfigured = Boolean(
-    process.env.SMTP_HOST
-    && process.env.SMTP_USER
-    && process.env.SMTP_PASS
+    process.env.SMTP_HOST?.trim()
+    && process.env.SMTP_USER?.trim()
+    && process.env.SMTP_PASS?.trim()
   );
   res.status(connected ? 200 : 503).json({
     success: connected,

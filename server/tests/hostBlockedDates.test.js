@@ -59,12 +59,12 @@ beforeAll(async () => {
     approvalStatus: 'approved',
   });
   propertyId = prop._id;
-});
+}, 30000);
 
 afterAll(async () => {
   await mongoose.disconnect();
   await mongo.stop();
-});
+}, 30000);
 
 beforeEach(async () => {
   await EmailOutbox.deleteMany({});

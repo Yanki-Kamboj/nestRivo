@@ -17,7 +17,7 @@ export default function ReservationDetails() {
   if (reservation.isLoading) return <main className="dashboard-page"><div className="dashboard-state">Loading reservation…</div></main>;
   if (reservation.isError) return <main className="dashboard-page"><div className="dashboard-state dashboard-error">Reservation not found or unavailable.</div></main>;
 
-  const confirmed = booking.status === 'confirmed';
+  const confirmed = booking.status === 'confirmed' || booking.status === 'completed' || Boolean(booking.acceptedAt);
   const isHost = String(booking.host?._id) === String(user?.id);
   const party = isHost ? booking.guest : booking.host;
 
@@ -32,7 +32,7 @@ export default function ReservationDetails() {
           <div><p className="eyebrow login-eyebrow">BOOKING {booking.bookingReference}</p><h1>{booking.property?.title}</h1></div>
           <span className={`listing-status status-${booking.status}`}>{booking.status}</span>
         </div>
-        {booking.property?.images?.[0] && <img className="reservation-hero" src={getImageUrl(booking.property.images[0])} alt={booking.property.title} />}
+        {booking.property?.images?.[0] && <img className="reservation-hero" src={getImageUrl(booking.property.images[0])} alt={booking.property.title} loading="lazy" />}
         <div className="reservation-details-grid">
           <article><h2><CalendarDays size={17} /> Stay details</h2><p><strong>Check-in:</strong> {new Date(booking.checkIn).toLocaleDateString()}</p><p><strong>Check-out:</strong> {new Date(booking.checkOut).toLocaleDateString()}</p><p><strong>Guests:</strong> {booking.guestsCount}</p><p><strong>Nights:</strong> {booking.priceBreakdown?.nights || 0}</p></article>
           <article><h2>Price breakdown</h2><p>Base <strong>₹{Number(booking.priceBreakdown?.basePrice || 0).toFixed(2)}</strong></p><p>Cleaning <strong>₹{Number(booking.priceBreakdown?.cleaningFee || 0).toFixed(2)}</strong></p><p>Service & taxes <strong>₹{Number((booking.priceBreakdown?.serviceFee || 0) + (booking.priceBreakdown?.taxes || 0)).toFixed(2)}</strong></p><p className="reservation-total">Total <strong>₹{Number(booking.totalPrice).toFixed(2)}</strong></p><p>Payment: {booking.paymentStatus}</p></article>

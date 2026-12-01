@@ -116,21 +116,26 @@ const uploadImages = async files => {
   if (!files.length) return [];
   files.forEach(validateImage);
   const useCloudinary = configureCloudinary();
-  const uploaded = [];
-  try {
-    for (const file of files) {
-      uploaded.push(useCloudinary ? await uploadToCloudinary(file) : await uploadToLocalDisk(file));
-    }
-    return uploaded;
-  } catch (error) {
+  const settled = await Promise.allSettled(
+    files.map(file => (useCloudinary ? uploadToCloudinary(file) : uploadToLocalDisk(file))),
+  );
+  const uploaded = settled
+    .filter(result => result.status === 'fulfilled')
+    .map(result => result.value);
+  const failed = settled.find(result => result.status === 'rejected');
+
+  if (failed) {
     const cleanupErrors = await cleanupImageAssets(uploaded);
     cleanupErrors.forEach(cleanupError => {
       console.error('Failed to clean up a partially uploaded listing photo:', cleanupError.message);
     });
+    const error = failed.reason;
     if (error instanceof AppError) throw error;
     console.error('Listing photo upload failed:', error.message);
     throw new AppError('One or more photos could not be uploaded. Please try again.', 502);
   }
+
+  return uploaded;
 };
 
 const getPropertyImageAssets = property => {

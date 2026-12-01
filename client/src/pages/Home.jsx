@@ -55,16 +55,24 @@ export default function Home() {
   const { user } = useContext(AuthContext);
   const [destination, setDestination] = useState('');
   const [submittedDestination, setSubmittedDestination] = useState('');
+  const [page, setPage] = useState(1);
+  const limit = 12;
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['publicProperties', submittedDestination],
+    queryKey: ['publicProperties', submittedDestination, page],
     queryFn: () => api.get('/properties', {
-      params: { limit: 12, destination: submittedDestination || undefined },
+      params: {
+        limit,
+        page: page > 1 ? page : undefined,
+        destination: submittedDestination || undefined,
+      },
     }).then(response => response.data),
   });
 
   const hasDatabaseHomes = Boolean(data?.data?.length || data?.total);
-  const showingDemoHomes = !isLoading && !isError && !hasDatabaseHomes && !submittedDestination;
+  const showingDemoHomes = !isLoading && !isError && !hasDatabaseHomes && !submittedDestination && page === 1;
   const homes = hasDatabaseHomes ? data.data : (showingDemoHomes ? demoHomes : []);
+  const totalHomes = Number(data?.total || 0);
+  const totalPages = Math.max(1, Math.ceil(totalHomes / limit));
   const hasHost = user?.hostProfile?.status !== 'suspended' && (user?.roles?.includes('host') || user?.role === 'host');
   const hostTarget = user ? (hasHost ? '/host/dashboard' : '/host/onboarding') : '/login';
 
@@ -120,6 +128,7 @@ export default function Home() {
 
         <form className="home-search" onSubmit={event => {
           event.preventDefault();
+          setPage(1);
           setSubmittedDestination(destination.trim());
         }}>
           <label htmlFor="destination-search"><MapPin size={16} /> Destination</label>
@@ -167,6 +176,17 @@ export default function Home() {
               </article>
             ))}
           </div> : <div className="homes-state">No homes matched that destination. Try another place.</div>
+        )}
+        {!isLoading && !isError && totalPages > 1 && (
+          <nav className="pagination-controls" aria-label="Property pagination">
+            <button type="button" className="subtle-action" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1}>
+              Previous
+            </button>
+            <span>Page {page} of {totalPages}</span>
+            <button type="button" className="subtle-action" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page >= totalPages}>
+              Next
+            </button>
+          </nav>
         )}
       </section>
 

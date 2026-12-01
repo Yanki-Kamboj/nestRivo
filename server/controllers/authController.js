@@ -25,8 +25,8 @@ const deliverAuthEmail = async job => {
       console.error('Authentication email delivery failed; retry is scheduled.');
     }
     return result;
-  } catch {
-    console.error('Authentication email delivery attempt failed; the queued job remains available for retry.');
+  } catch (error) {
+    console.error('Authentication email delivery attempt failed; the queued job remains available for retry:', error?.code || 'UNKNOWN');
     return { status: 'queued' };
   }
 };
@@ -35,8 +35,8 @@ const queueAuthEmail = async email => {
   let job;
   try {
     job = await emailOutbox.enqueueAuthEmail(email);
-  } catch {
-    console.error('Authentication email could not be queued.');
+  } catch (error) {
+    console.error('Authentication email could not be queued:', error?.message || error);
     return { queued: false, status: 'not_queued' };
   }
   const result = await deliverAuthEmail(job);
@@ -242,6 +242,11 @@ exports.resetPassword = asyncHandler(async (req, res) => {
     $unset: { resetToken: 1, resetTokenExpires: 1 },
   });
   if (!updated) throw new AppError('Invalid or expired reset token', 400);
+  await queueAuthEmail({
+    type: 'password_reset_confirmation',
+    recipient: updated._id,
+    email: updated.email,
+  });
   res.json({ success: true, message: 'Password reset' });
 });
 

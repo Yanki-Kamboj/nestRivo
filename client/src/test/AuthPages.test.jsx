@@ -3,7 +3,16 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Login from '../pages/Login';
 import Signup from '../pages/Signup';
+import api from '../api/axios';
 import { renderWithProviders } from './renderWithProviders';
+
+vi.mock('../api/axios', () => ({
+  default: { post: vi.fn() },
+}));
+
+vi.mock('react-hot-toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
 
 vi.mock('../components/TurnstileWidget', () => ({
   default: ({ onToken }) => (
@@ -45,9 +54,15 @@ describe('authentication forms', () => {
     );
   });
 
-  it('rejects invalid signup passwords and confirms the password before creating an account', async () => {
+  it('rejects invalid signup passwords and prompts for email verification after signup completes', async () => {
     const user = userEvent.setup();
-    const register = vi.fn().mockResolvedValue(undefined);
+    const register = vi.fn().mockResolvedValue({
+      verificationEmailStatus: 'sent',
+      data: { email: 'guest@example.com' },
+    });
+    api.post.mockResolvedValue({
+      data: { success: true, message: 'Verification email resent.' },
+    });
     renderWithProviders(<Signup />, {
       route: '/signup',
       auth: { register },
@@ -75,11 +90,18 @@ describe('authentication forms', () => {
     await user.clear(confirmation);
     await user.type(confirmation, 'SecureStay9!');
     await user.click(screen.getByRole('button', { name: /create account/i }));
-    expect(await screen.findByText('Login page')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Verify your email' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('guest@example.com');
     expect(register).toHaveBeenCalledWith({
       name: 'Guest User',
       email: 'guest@example.com',
       password: 'SecureStay9!',
     });
+
+    await user.click(screen.getByRole('button', { name: 'Resend verification email' }));
+    expect(api.post).toHaveBeenCalledWith('/auth/resend-verification', { email: 'guest@example.com' });
+
+    await user.click(screen.getByRole('link', { name: 'Continue to log in' }));
+    expect(await screen.findByText('Login page')).toBeInTheDocument();
   });
 });

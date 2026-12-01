@@ -12,6 +12,7 @@
     "db:check-models": "node scripts/checkModels.js",
     "migrate:capabilities": "node scripts/migrateUserCapabilities.js",
     "migrate:email-verification": "node scripts/migrateEmailVerification.js",
+    "smtp:verify": "node scripts/verifyEmailSmtp.js",
     "seed": "node seed/seed.js",
     "seed:destroy": "node seed/seed.js destroy"
   },

@@ -62,7 +62,9 @@ if (process.env.TRUST_PROXY_HOPS !== undefined) {
 }
 
 // Security headers
-app.use(helmet());
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+}));
 
 // CORS configuration
 app.use(cors({
@@ -80,10 +82,13 @@ app.use(verifyRequestOrigin(clientOrigin));
 
 app.use('/api/uploads', express.static(path.resolve(__dirname, '../uploads'), { index: false }));
 
-// Rate limiting
+// Rate limiting (skip health checks; keep strict per-route limits in auth router)
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: Number(process.env.RATE_LIMIT_MAX || 1200),
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: req => req.path === '/api/health',
 });
 app.use(limiter);
 

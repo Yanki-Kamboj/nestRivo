@@ -52,4 +52,30 @@ describe('home discovery', () => {
     expect(await screen.findByRole('link', { name: 'My account' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /join nest rivo/i })).not.toBeInTheDocument();
   });
+
+  it('navigates between pages when total listings exceed page size', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation((_url, { params }) => Promise.resolve({
+      data: {
+        data: [{
+          _id: `property-${params.page || 1}`,
+          title: `Villa Page ${params.page || 1}`,
+          location: 'Goa',
+          price: 4500,
+          images: [],
+        }],
+        total: 15,
+      },
+    }));
+
+    renderWithProviders(<Home />);
+    expect(await screen.findByRole('heading', { name: 'Villa Page 1' })).toBeInTheDocument();
+    expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(api.get).toHaveBeenLastCalledWith('/properties', {
+      params: { limit: 12, page: 2, destination: undefined },
+    }));
+    expect(await screen.findByRole('heading', { name: 'Villa Page 2' })).toBeInTheDocument();
+  });
 });

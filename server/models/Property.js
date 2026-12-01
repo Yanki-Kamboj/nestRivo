@@ -1,5 +1,11 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const slugify = require('slugify');
+
+const buildUniqueSlug = title => {
+  const base = slugify(String(title || ''), { lower: true, strict: true }) || 'listing';
+  return `${base}-${crypto.randomBytes(3).toString('hex')}`;
+};
 
 const imageAssetSchema = new mongoose.Schema({
   url: { type: String, required: true },
@@ -35,25 +41,26 @@ const propertySchema = new mongoose.Schema({
   isActive: { type: Boolean, default: true }
 }, { timestamps: true });
 
-// Generate slug before save
+// Generate unique slug before save
 propertySchema.pre('save', function(next) {
-  if (!this.isModified('title')) return next();
-  this.slug = slugify(this.title, { lower: true, strict: true });
+  if (!this.isModified('title') && this.slug) return next();
+  this.slug = buildUniqueSlug(this.title);
   next();
 });
 
 propertySchema.pre('insertMany', function(next, docs) {
   docs.forEach(doc => {
-    doc.slug = slugify(doc.title, { lower: true, strict: true });
+    if (!doc.slug) doc.slug = buildUniqueSlug(doc.title);
   });
   next();
 });
 
 // Text index for search
 propertySchema.index({ title: 'text', description: 'text', location: 'text' });
-// Compound index for filters (example)
+// Compound indexes for public search, sorting, and host dashboard queries
 propertySchema.index({ price: 1, approvalStatus: 1, isActive: 1 });
-
-// Additional index for active/approved queries
-propertySchema.index({ isActive: 1, approvalStatus: 1 });
+propertySchema.index({ isActive: 1, approvalStatus: 1, createdAt: -1 });
+propertySchema.index({ isActive: 1, approvalStatus: 1, viewCount: -1 });
+propertySchema.index({ isActive: 1, approvalStatus: 1, isFeatured: 1 });
+propertySchema.index({ host: 1, createdAt: -1 });
 module.exports = mongoose.model('Property', propertySchema);

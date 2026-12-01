@@ -11,6 +11,7 @@ const emailOutboxSchema = new mongoose.Schema({
     enum: [
       'email_verification',
       'password_reset',
+      'password_reset_confirmation',
       'booking_request_guest',
       'booking_request_host',
       'booking_confirmed_guest',
@@ -39,5 +40,12 @@ const emailOutboxSchema = new mongoose.Schema({
 
 emailOutboxSchema.index({ booking: 1, type: 1, recipient: 1 });
 emailOutboxSchema.index({ status: 1, nextAttemptAt: 1, lockedAt: 1 });
+emailOutboxSchema.index(
+  { createdAt: 1 },
+  {
+    expireAfterSeconds: 30 * 24 * 60 * 60,
+    partialFilterExpression: { status: { $in: ['sent', 'skipped', 'failed'] } },
+  },
+);
 
 module.exports = mongoose.model('EmailOutbox', emailOutboxSchema);

@@ -86,7 +86,7 @@ const ensureOutboxStorage = async () => {
     } catch (error) {
       if (error.codeName !== 'NamespaceExists') throw error;
     }
-    await EmailOutbox.createIndexes();
+    await EmailOutbox.syncIndexes();
   })();
   initializationByDatabase.set(database, initialization);
   try {
@@ -110,10 +110,18 @@ const enqueueBookingEmails = async (booking, messages, session) => {
 };
 
 const enqueueAuthEmail = async ({ type, recipient, email, token, expiresAt }) => {
-  if (!['email_verification', 'password_reset'].includes(type)) {
+  if (!['email_verification', 'password_reset', 'password_reset_confirmation'].includes(type)) {
     throw new Error('Unsupported authentication email type.');
   }
   await ensureOutboxStorage();
+  if (type === 'password_reset_confirmation') {
+    return EmailOutbox.create({
+      type,
+      recipient,
+      recipientEmail: email,
+      dedupeKey: `auth:${type}:${recipient}:${crypto.randomUUID()}`,
+    });
+  }
   const tokenDigest = hashEmailToken(token);
   const encrypted = encryptEmailToken(token);
   return EmailOutbox.create({
@@ -206,22 +214,32 @@ const deliverOutboxItem = async itemId => {
       if (!user) throw new Error('Email recipient is unavailable.');
       recipientAddress = item.recipientEmail || user.email;
 
-      const tokenMatches = item.type === 'email_verification'
-        ? user.emailVerificationToken === item.tokenDigest
-          && user.emailVerificationTokenExpires > now
-          && user.email === recipientAddress
-          && user.isEmailVerified !== true
-          && user.emailVerified !== true
-        : user.resetToken === item.tokenDigest
-          && user.resetTokenExpires > now
-          && user.email === recipientAddress;
-      if (!tokenMatches) {
-        result = { status: 'skipped', error: 'Authentication email link is no longer current.' };
+      const recipientMatches = String(user.email || '').trim().toLowerCase()
+        === String(recipientAddress || '').trim().toLowerCase();
+      if (item.type === 'password_reset_confirmation') {
+        if (!recipientMatches) {
+          result = { status: 'skipped', error: 'Authentication email link is no longer current.' };
+        } else {
+          result = await emailService.sendPasswordResetConfirmationEmail(recipientAddress);
+        }
       } else {
-        const token = decryptEmailToken(item);
-        result = item.type === 'email_verification'
-          ? await emailService.sendVerificationEmail(recipientAddress, token)
-          : await emailService.sendResetPasswordEmail(recipientAddress, token);
+        const tokenMatches = item.type === 'email_verification'
+          ? user.emailVerificationToken === item.tokenDigest
+            && user.emailVerificationTokenExpires > now
+            && recipientMatches
+            && user.isEmailVerified !== true
+            && user.emailVerified !== true
+          : user.resetToken === item.tokenDigest
+            && user.resetTokenExpires > now
+            && recipientMatches;
+        if (!tokenMatches) {
+          result = { status: 'skipped', error: 'Authentication email link is no longer current.' };
+        } else {
+          const token = decryptEmailToken(item);
+          result = item.type === 'email_verification'
+            ? await emailService.sendVerificationEmail(recipientAddress, token)
+            : await emailService.sendResetPasswordEmail(recipientAddress, token);
+        }
       }
     }
   } catch (error) {

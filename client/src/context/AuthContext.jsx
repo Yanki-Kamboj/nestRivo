@@ -48,6 +48,7 @@ export const AuthProvider = ({ children }) => {
           ? 'Account created. Verification email is queued for delivery.'
           : 'Account created, but email is unavailable. Use Resend verification email after it is configured.';
       toast.success(message);
+      return response.data;
     } catch (err) {
       toast.error(err.response?.data?.message || 'Registration failed');
       throw err;
