@@ -27,6 +27,8 @@ async function createFirstAdmin() {
     existingUser.roles = [...new Set([...(existingUser.roles || []), 'guest'])];
     existingUser.isAdmin = true;
     existingUser.role = 'admin';
+    existingUser.isEmailVerified = true;
+    existingUser.emailVerified = true;
     await existingUser.save();
     console.log('Existing account is now the first admin. Sign in with its current email and password.');
     return;
@@ -44,6 +46,8 @@ async function createFirstAdmin() {
     roles: ['guest'],
     isAdmin: true,
     role: 'admin',
+    isEmailVerified: true,
+    emailVerified: true,
   });
   console.log('First admin account created. Sign in with ADMIN_EMAIL and ADMIN_PASSWORD.');
 }

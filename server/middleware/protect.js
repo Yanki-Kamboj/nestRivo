@@ -13,6 +13,9 @@ const protect = async (req, res, next) => {
     if (!user || user.isSuspended) {
       return next(new AppError('Account is unavailable', 401));
     }
+    if (user.isEmailVerified !== true && user.emailVerified !== true) {
+      return next(new AppError('Verify your email address before accessing your account.', 403));
+    }
     if (Number(decoded.tokenVersion || 0) !== Number(user.tokenVersion || 0)) {
       return next(new AppError('Invalid token', 401));
     }

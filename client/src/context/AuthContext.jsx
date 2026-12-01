@@ -40,8 +40,14 @@ export const AuthProvider = ({ children }) => {
 
   const register = async (data) => {
     try {
-      await api.post('/auth/register', data);
-      toast.success('Account created. You can now log in.');
+      const response = await api.post('/auth/register', data);
+      const emailStatus = response.data.verificationEmailStatus;
+      const message = emailStatus === 'sent'
+        ? 'Account created. Check your email to verify before logging in.'
+        : emailStatus === 'queued'
+          ? 'Account created. Verification email is queued for delivery.'
+          : 'Account created, but email is unavailable. Use Resend verification email after it is configured.';
+      toast.success(message);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Registration failed');
       throw err;

@@ -15,6 +15,7 @@ import ReservationDetails from './pages/ReservationDetails';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import VerifyEmail from './pages/VerifyEmail';
+import ResendVerification from './pages/ResendVerification';
 
 // Simple 404 component
 const NotFound = () => (
@@ -33,6 +34,7 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
+        <Route path="/resend-verification" element={<ResendVerification />} />
         <Route path="/properties/:propertyId" element={<PropertyDetails />} />
         {/* Protected routes */}
         <Route element={<ProtectedRoute />}>

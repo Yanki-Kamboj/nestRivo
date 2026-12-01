@@ -29,7 +29,7 @@ beforeAll(async () => {
     email: 'host@analytics.com',
     password: 'hashed', // pre‑hashed in model hook
     role: 'host',
-    isVerified: true,
+    isEmailVerified: true,
   });
   hostId = host._id;
   hostToken = jwt.sign({ id: hostId, role: 'host' }, process.env.JWT_SECRET || 'testsecret');

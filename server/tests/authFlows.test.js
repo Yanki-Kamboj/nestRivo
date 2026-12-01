@@ -4,11 +4,14 @@ process.env.TURNSTILE_SECRET_KEY = 'turnstile-test-secret';
 
 const request = require('supertest');
 const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const app = require('../app');
 const User = require('../models/User');
 const EmailOutbox = require('../models/EmailOutbox');
 const emailService = require('../services/emailService');
+const emailOutbox = require('../services/emailOutbox');
+const loginLimiter = require('../middleware/rateLimiter');
 
 let mongo;
 let originalFetch;
@@ -23,6 +26,10 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await User.deleteMany({});
+  loginLimiter.resetKey('::ffff:127.0.0.1');
+  loginLimiter.resetKey('127.0.0.1');
+  loginLimiter.resendVerificationLimiter.resetKey('::ffff:127.0.0.1');
+  loginLimiter.resendVerificationLimiter.resetKey('127.0.0.1');
   emailService.sendVerificationEmail.mockClear();
   emailService.sendResetPasswordEmail.mockClear();
   global.fetch = jest.fn().mockResolvedValue({
@@ -38,11 +45,19 @@ afterAll(async () => {
   await mongo.stop();
 });
 
-const registerAccount = async (email = 'guest@auth.test') => {
-  await request(app)
+const registerAccount = async (email = 'guest@auth.test', verify = true) => {
+  const response = await request(app)
     .post('/api/auth/register')
     .send({ name: 'Guest Test', email, password: 'StayReady9!' })
     .expect(201);
+  if (verify) {
+    const verificationToken = emailService.sendVerificationEmail.mock.calls.at(-1)[1];
+    await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: verificationToken })
+      .expect(200);
+  }
+  return response;
 };
 
 const cookieHeader = response => response.headers['set-cookie']
@@ -50,32 +65,76 @@ const cookieHeader = response => response.headers['set-cookie']
   .join('; ');
 
 describe('authentication API flows', () => {
+  test('reports account creation when verification email cannot be queued', async () => {
+    jest.spyOn(emailOutbox, 'enqueueAuthEmail').mockRejectedValueOnce(new Error('Outbox unavailable'));
+
+    const response = await request(app)
+      .post('/api/auth/register')
+      .send({ name: 'Guest Test', email: 'partial@auth.test', password: 'StayReady9!' })
+      .expect(201);
+
+    expect(response.body.verificationEmailQueued).toBe(false);
+    expect(response.body.verificationEmailStatus).toBe('not_queued');
+    expect(response.body.data.isEmailVerified).toBe(false);
+    expect(await User.findOne({ email: 'partial@auth.test' })).not.toBeNull();
+  });
+
+  test('maps concurrent duplicate registrations to one success and one conflict', async () => {
+    const responses = await Promise.all([
+      request(app)
+        .post('/api/auth/register')
+        .send({ name: 'Guest Test', email: 'race@auth.test', password: 'StayReady9!' }),
+      request(app)
+        .post('/api/auth/register')
+        .send({ name: 'Guest Test', email: 'race@auth.test', password: 'StayReady9!' }),
+    ]);
+
+    expect(responses.map(response => response.status).sort()).toEqual([201, 409]);
+    expect(await User.countDocuments({ email: 'race@auth.test' })).toBe(1);
+  });
+
+  test('keeps forgot-password response generic when reset email cannot be queued', async () => {
+    await registerAccount('reset@auth.test');
+    jest.spyOn(emailOutbox, 'enqueueAuthEmail').mockRejectedValueOnce(new Error('Outbox unavailable'));
+
+    await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: 'reset@auth.test' })
+      .expect(200, {
+        success: true,
+        message: 'If that email exists, reset instructions will be sent if email is available.',
+      });
+
+    const user = await User.findOne({ email: 'reset@auth.test' });
+    expect(user.resetToken).toMatch(/^[a-f\d]{64}$/i);
+  });
+
   test('registers once, rejects duplicate email, and verifies a one-time email token', async () => {
-    await registerAccount('Guest@auth.test');
+    const registration = await registerAccount('Guest@auth.test', false);
+    expect(registration.body.verificationEmailQueued).toBe(true);
+    expect(registration.body.verificationEmailStatus).toBe('sent');
+    expect(registration.body.data.isEmailVerified).toBe(false);
     await request(app)
       .post('/api/auth/register')
       .send({ name: 'Another Guest', email: 'guest@AUTH.test', password: 'StayReady9!' })
-      .expect(400);
+      .expect(409);
 
     const verificationToken = emailService.sendVerificationEmail.mock.calls[0][1];
     const user = await User.findOne({ email: 'guest@auth.test' });
     expect(user.emailVerificationToken).not.toBe(verificationToken);
 
-    await request(app)
-      .post('/api/auth/verify-email')
-      .send({ token: verificationToken })
-      .expect(200, { success: true, message: 'Email verified' });
-    await request(app)
-      .post('/api/auth/verify-email')
-      .send({ token: verificationToken })
-      .expect(400);
-    expect((await User.findById(user._id)).emailVerified).toBe(true);
+    const verificationResponses = await Promise.all([
+      request(app).post('/api/auth/verify-email').send({ token: verificationToken }),
+      request(app).post('/api/auth/verify-email').send({ token: verificationToken }),
+    ]);
+    expect(verificationResponses.map(response => response.status).sort()).toEqual([200, 400]);
+    expect((await User.findById(user._id)).isEmailVerified).toBe(true);
   });
 
   test('keeps verification email failures queued with encrypted tokens for retry', async () => {
     emailService.sendVerificationEmail.mockRejectedValueOnce(new Error('SMTP password leaked'));
 
-    await registerAccount('retry@auth.test');
+    await registerAccount('retry@auth.test', false);
 
     const user = await User.findOne({ email: 'retry@auth.test' });
     const job = await EmailOutbox.findOne({
@@ -86,6 +145,61 @@ describe('authentication API flows', () => {
     expect(job.lastError).toBe('Email delivery failed.');
     expect(job.encryptedToken).not.toBe(emailService.sendVerificationEmail.mock.calls.at(-1)[1]);
     expect(user.emailVerificationToken).toBe(job.tokenDigest);
+  });
+
+  test('blocks unverified login and rotates verification links when resent', async () => {
+    await registerAccount('unverified@auth.test', false);
+    const firstToken = emailService.sendVerificationEmail.mock.calls[0][1];
+    const user = await User.findOne({ email: 'unverified@auth.test' });
+    const originalTokenHash = user.emailVerificationToken;
+
+    const blockedLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'unverified@auth.test', password: 'StayReady9!', captchaToken: 'valid-token' })
+      .expect(403);
+    expect(blockedLogin.headers['set-cookie']).toBeUndefined();
+    const accessToken = jwt.sign(
+      { id: user._id, tokenVersion: user.tokenVersion },
+      process.env.JWT_SECRET,
+    );
+    await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(403);
+
+    await request(app)
+      .post('/api/auth/resend-verification')
+      .send({ email: 'unverified@auth.test' })
+      .expect(200, {
+        success: true,
+        message: 'If that account needs verification, a link will be sent when email is available.',
+      });
+
+    const secondToken = emailService.sendVerificationEmail.mock.calls.at(-1)[1];
+    expect(secondToken).not.toBe(firstToken);
+    expect((await User.findById(user._id)).emailVerificationToken).not.toBe(originalTokenHash);
+    await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: firstToken })
+      .expect(400);
+    await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: secondToken })
+      .expect(200);
+    await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'unverified@auth.test', password: 'StayReady9!', captchaToken: 'valid-token' })
+      .expect(200);
+
+    const unknownAccountResponse = await request(app)
+      .post('/api/auth/resend-verification')
+      .send({ email: 'unknown@auth.test' })
+      .expect(200);
+    const verifiedAccountResponse = await request(app)
+      .post('/api/auth/resend-verification')
+      .send({ email: 'unverified@auth.test' })
+      .expect(200);
+    expect(verifiedAccountResponse.body).toEqual(unknownAccountResponse.body);
   });
 
   test('logs in, persists cookie authentication across requests, refreshes, and clears cookies on logout', async () => {
@@ -143,11 +257,17 @@ describe('authentication API flows', () => {
     await request(app)
       .post('/api/auth/forgot-password')
       .send({ email: 'unknown@auth.test' })
-      .expect(200, { success: true, message: 'If that email exists, a reset link was sent' });
+      .expect(200, {
+        success: true,
+        message: 'If that email exists, reset instructions will be sent if email is available.',
+      });
     await request(app)
       .post('/api/auth/forgot-password')
       .send({ email: 'guest@auth.test' })
-      .expect(200, { success: true, message: 'If that email exists, a reset link was sent' });
+      .expect(200, {
+        success: true,
+        message: 'If that email exists, reset instructions will be sent if email is available.',
+      });
 
     const resetToken = emailService.sendResetPasswordEmail.mock.calls[0][1];
     const login = await request(app)
@@ -180,6 +300,62 @@ describe('authentication API flows', () => {
       .expect(401);
   });
 
+  test('allows a reset token to be consumed only once during concurrent requests', async () => {
+    await registerAccount('concurrent-reset@auth.test');
+    await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: 'concurrent-reset@auth.test' })
+      .expect(200);
+    const resetToken = emailService.sendResetPasswordEmail.mock.calls[0][1];
+
+    const responses = await Promise.all([
+      request(app)
+        .post('/api/auth/reset-password')
+        .send({ token: resetToken, newPassword: 'FirstPassword9!' }),
+      request(app)
+        .post('/api/auth/reset-password')
+        .send({ token: resetToken, newPassword: 'SecondPassword9!' }),
+    ]);
+
+    expect(responses.map(response => response.status).sort()).toEqual([200, 400]);
+  });
+
+  test('rejects expired verification and password-reset tokens', async () => {
+    await registerAccount('expired@auth.test', false);
+    const verificationToken = emailService.sendVerificationEmail.mock.calls[0][1];
+    await User.updateOne(
+      { email: 'expired@auth.test' },
+      { $set: { emailVerificationTokenExpires: new Date(Date.now() - 1000) } },
+    );
+    await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: verificationToken })
+      .expect(400);
+
+    await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: 'expired@auth.test' })
+      .expect(200);
+    const resetToken = emailService.sendResetPasswordEmail.mock.calls[0][1];
+    await User.updateOne(
+      { email: 'expired@auth.test' },
+      { $set: { resetTokenExpires: new Date(Date.now() - 1000) } },
+    );
+    await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token: resetToken, newPassword: 'UpdatedPassword9!' })
+      .expect(400);
+  });
+
+  test('accepts verification links through the GET query endpoint', async () => {
+    await registerAccount('get-verification@auth.test', false);
+    const token = emailService.sendVerificationEmail.mock.calls[0][1];
+
+    await request(app)
+      .get(`/api/auth/verify-email?token=${token}`)
+      .expect(200, { success: true, message: 'Email verified' });
+  });
+
   test('validates profile updates and prevents role mass assignment', async () => {
     await registerAccount('owner@auth.test');
     await registerAccount('other@auth.test');
@@ -201,5 +377,17 @@ describe('authentication API flows', () => {
       .set('Origin', 'http://localhost:5173')
       .send({ email: 'other@auth.test' })
       .expect(409);
+  });
+
+  test('rate limits verification resend requests', async () => {
+    const responses = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      responses.push(await request(app)
+        .post('/api/auth/resend-verification')
+        .send({ email: 'unknown@auth.test' }));
+    }
+
+    expect(responses.slice(0, 5).every(response => response.status === 200)).toBe(true);
+    expect(responses[5].status).toBe(429);
   });
 });

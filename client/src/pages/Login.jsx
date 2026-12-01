@@ -125,6 +125,7 @@ export default function Login() {
               </div>
               {errors.password && <p className="field-error" id="password-error">{errors.password.message}</p>}
               <p className="auth-switch"><Link to="/forgot-password">Forgot your password?</Link></p>
+              <p className="auth-switch">Need to verify your email? <Link to="/resend-verification">Resend verification email</Link></p>
             </div>
             <input type="hidden" {...register('captchaToken')} />
             <div className="field-group">

@@ -201,7 +201,7 @@ const deliverOutboxItem = async itemId => {
       result = await sender(booking, item);
     } else {
       const user = await User.findById(item.recipient).select(
-        'email resetToken resetTokenExpires emailVerificationToken emailVerificationTokenExpires',
+        'email resetToken resetTokenExpires emailVerificationToken emailVerificationTokenExpires isEmailVerified emailVerified',
       );
       if (!user) throw new Error('Email recipient is unavailable.');
       recipientAddress = item.recipientEmail || user.email;
@@ -210,6 +210,8 @@ const deliverOutboxItem = async itemId => {
         ? user.emailVerificationToken === item.tokenDigest
           && user.emailVerificationTokenExpires > now
           && user.email === recipientAddress
+          && user.isEmailVerified !== true
+          && user.emailVerified !== true
         : user.resetToken === item.tokenDigest
           && user.resetTokenExpires > now
           && user.email === recipientAddress;

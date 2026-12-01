@@ -187,7 +187,13 @@ If `ADMIN_EMAIL` belongs to an existing account, enter that account's current pa
 ## Booking email delivery
 Configure the server's `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` variables to enable real transactional email. Without SMTP settings, development logs only a preview subject and marks delivery as skipped; production records a failure rather than claiming delivery. Booking status changes and unique email-outbox jobs are committed together; actual SMTP delivery occurs afterward and cannot roll back the booking. Booking, verification, and password-reset emails are retried up to five times with exponential backoff by a MongoDB-backed worker. The outbox records attempt counts and the latest safe error; booking delivery status is also reflected in `booking.emailNotifications`. Reset/verification tokens are encrypted at rest using `EMAIL_OUTBOX_ENCRYPTION_KEY`. Unique job keys prevent duplicate enqueue; SMTP remains at-least-once, so a process crash after provider acceptance but before the success record can cause a retry duplicate.
 
-The implemented lifecycle emails cover booking requests, confirmations, rejections, and cancellations. Configure `CLIENT_URL` so email buttons link to the deployed frontend.
+The implemented lifecycle emails cover booking requests, confirmations, rejections, and cancellations. Configure `CLIENT_URL` so email buttons link to the deployed frontend. New accounts must verify their email before login or protected API access; verification links expire after 24 hours, and users can request a replacement from the login page. Verification tokens are stored as hashes, and the resend endpoint returns the same response whether or not an account needs verification.
+
+Before enabling verification restrictions on a database that contains accounts created by earlier versions, run:
+```powershell
+npm run migrate:email-verification --prefix server
+```
+That compatibility migration marks existing legacy accounts verified so they are not locked out; new registrations remain unverified. `/api/health` reports whether SMTP variables are configured under `services.email`.
 
 ## Known Limitations
 - Booking conflicts are serialized by an atomic per-property write inside transactions. The automated test suite verifies simultaneous requests on an in-memory replica set; a deployment-specific Atlas concurrency test is still required before launch.

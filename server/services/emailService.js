@@ -59,7 +59,7 @@ exports.sendVerificationEmail = (email, token) => send(
   'Verify your NESTRIVO account',
   'Welcome to NESTRIVO',
   ['Verify your email address to secure your account.'],
-  `${process.env.CLIENT_URL || 'http://localhost:5173'}/verify-email#${encodeURIComponent(token)}`,
+  `${process.env.CLIENT_URL || 'http://localhost:5173'}/verify-email?token=${encodeURIComponent(token)}`,
   'Verify email',
 );
 exports.sendResetPasswordEmail = (email, token) => send(

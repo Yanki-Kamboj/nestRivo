@@ -44,12 +44,14 @@ beforeAll(async () => {
     email: 'image-host@test.com',
     password: 'TestPassword9!',
     role: 'host',
+    isEmailVerified: true,
   });
   const otherHost = await User.create({
     name: 'Other Host',
     email: 'other-image-host@test.com',
     password: 'TestPassword9!',
     role: 'host',
+    isEmailVerified: true,
   });
   hostToken = jwt.sign({ id: host._id }, process.env.JWT_SECRET);
   otherHostToken = jwt.sign({ id: otherHost._id }, process.env.JWT_SECRET);

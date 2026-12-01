@@ -29,6 +29,10 @@ const forgotPasswordSchema = z.object({
   email: emailSchema,
 }).strict();
 
+const resendVerificationSchema = z.object({
+  email: emailSchema,
+}).strict();
+
 // Reset password schema
 const resetPasswordSchema = z.object({
   token: z.string().regex(/^[\da-f]{64}$/i, 'Invalid or expired reset token'),
@@ -51,13 +55,19 @@ const verifyEmailSchema = z.object({
   token: z.string().regex(/^[\da-f]{64}$/i, 'Invalid or expired verification link'),
 }).strict();
 
+const verifyEmailQuerySchema = z.object({
+  token: z.string().regex(/^[\da-f]{64}$/i, 'Invalid or expired verification link'),
+}).passthrough();
+
 module.exports = {
   passwordSchema,
   registerSchema,
   loginSchema,
   forgotPasswordSchema,
+  resendVerificationSchema,
   resetPasswordSchema,
   changePasswordSchema,
   updateProfileSchema,
   verifyEmailSchema,
+  verifyEmailQuerySchema,
 };

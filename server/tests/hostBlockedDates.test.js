@@ -32,7 +32,7 @@ beforeAll(async () => {
     email: 'host@test.com',
     password: 'hashed', // assume password hashing is in pre save hook
     role: 'host',
-    isVerified: true,
+    isEmailVerified: true,
   });
   hostId = host._id;
   hostToken = jwt.sign({ id: host._id, role: 'host' }, process.env.JWT_SECRET || 'testsecret');
@@ -43,6 +43,7 @@ beforeAll(async () => {
     email: 'guest@test.com',
     password: 'hashed',
     role: 'guest',
+    isEmailVerified: true,
   });
   guestId = guest._id;
   guestToken = jwt.sign({ id: guest._id, role: 'guest' }, process.env.JWT_SECRET || 'testsecret');

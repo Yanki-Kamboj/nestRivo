@@ -64,6 +64,7 @@ export default function Signup() {
           <p className="eyebrow login-eyebrow">YOUR NEXT CHAPTER</p>
           <h2>Create your account</h2>
           <p className="login-intro">Sign up as a guest to save your place for the next adventure.</p>
+          <p className="login-intro">Verify your email before signing in.</p>
 
           <form onSubmit={handleSubmit(onSubmit)} noValidate>
             <div className="field-group">

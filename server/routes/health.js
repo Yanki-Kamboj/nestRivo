@@ -4,9 +4,18 @@ const router = express.Router();
 
 router.get('/', (req, res) => {
   const connected = mongoose.connection.readyState === 1;
+  const smtpConfigured = Boolean(
+    process.env.SMTP_HOST
+    && process.env.SMTP_USER
+    && process.env.SMTP_PASS
+  );
   res.status(connected ? 200 : 503).json({
     success: connected,
     message: connected ? 'OK' : 'Database unavailable',
+    services: {
+      database: connected ? 'connected' : 'unavailable',
+      email: smtpConfigured ? 'configured' : 'not_configured',
+    },
   });
 });
 

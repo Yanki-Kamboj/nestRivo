@@ -28,7 +28,9 @@ export default function ForgotPassword() {
           <p className="eyebrow login-eyebrow">ACCOUNT RECOVERY</p>
           <h1>Reset your password</h1>
           {submitted ? (
-            <p className="login-intro" role="status">If that email exists, a reset link was sent.</p>
+            <p className="login-intro" role="status">
+              If that email exists, reset instructions will be sent if email is available.
+            </p>
           ) : (
             <>
               <p className="login-intro">Enter your account email and we’ll send a password reset link.</p>

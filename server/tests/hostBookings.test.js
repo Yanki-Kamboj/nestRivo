@@ -26,12 +26,14 @@ beforeAll(async () => {
     email: 'host-bookings@test.com',
     password: 'password',
     role: 'host',
+    isEmailVerified: true,
   });
   guest = await User.create({
     name: 'Guest Test',
     email: 'guest-bookings@test.com',
     phone: '555-0100',
     password: 'password',
+    isEmailVerified: true,
   });
   hostToken = jwt.sign({ id: host._id }, process.env.JWT_SECRET);
   guestToken = jwt.sign({ id: guest._id }, process.env.JWT_SECRET);

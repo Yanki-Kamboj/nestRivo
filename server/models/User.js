@@ -21,11 +21,12 @@ const userSchema = new mongoose.Schema({
   // Kept during the role migration so older accounts and clients continue to work.
   role: { type: String, enum: ['guest', 'host', 'admin'], default: 'guest' },
   isSuspended: { type: Boolean, default: false },
+  isEmailVerified: { type: Boolean, default: false },
+  emailVerified: { type: Boolean },
   resetToken: { type: String },
   resetTokenExpires: { type: Date },
   emailVerificationToken: { type: String },
   emailVerificationTokenExpires: { type: Date },
-  emailVerified: { type: Boolean, default: false }
 }, { timestamps: true });
 
 userSchema.pre('validate', function(next) {

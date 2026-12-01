@@ -16,11 +16,31 @@ const cookieSecurityOptions = () => ({
   secure: process.env.NODE_ENV === 'production',
 });
 
+const isEmailVerified = user => user?.isEmailVerified === true || user?.emailVerified === true;
+
 const deliverAuthEmail = async job => {
-  const result = await emailOutbox.deliverOutboxItem(job._id);
-  if (result?.status === 'queued' || result?.status === 'failed') {
-    console.error('Authentication email delivery failed; retry is scheduled.');
+  try {
+    const result = await emailOutbox.deliverOutboxItem(job._id);
+    if (result?.status === 'queued' || result?.status === 'failed') {
+      console.error('Authentication email delivery failed; retry is scheduled.');
+    }
+    return result;
+  } catch {
+    console.error('Authentication email delivery attempt failed; the queued job remains available for retry.');
+    return { status: 'queued' };
   }
+};
+
+const queueAuthEmail = async email => {
+  let job;
+  try {
+    job = await emailOutbox.enqueueAuthEmail(email);
+  } catch {
+    console.error('Authentication email could not be queued.');
+    return { queued: false, status: 'not_queued' };
+  }
+  const result = await deliverAuthEmail(job);
+  return { queued: true, status: result?.status || 'queued' };
 };
 
 const findUserByEmail = (email, excludeId) => {
@@ -44,6 +64,7 @@ const serializeUser = user => {
     name: user.name,
     email: user.email,
     phone: user.phone || '',
+    isEmailVerified: isEmailVerified(user),
     roles: [...roles],
     isAdmin: Boolean(user.isAdmin || user.role === 'admin'),
     role: user.role,
@@ -57,7 +78,7 @@ exports.register = asyncHandler(async (req, res, next) => {
 
   const existing = await findUserByEmail(email);
   if (existing) {
-    return next(new AppError('User already exists', 400));
+    return next(new AppError('User already exists', 409));
   }
 
   const verificationToken = createToken();
@@ -69,19 +90,31 @@ exports.register = asyncHandler(async (req, res, next) => {
     role: 'guest',
     roles: ['guest'],
     isAdmin: false,
+    isEmailVerified: false,
     emailVerificationToken: hashToken(verificationToken),
     emailVerificationTokenExpires: verificationExpiresAt,
   });
-  const emailJob = await emailOutbox.enqueueAuthEmail({
+  const verificationEmail = await queueAuthEmail({
     type: 'email_verification',
     recipient: user._id,
     email: user.email,
     token: verificationToken,
     expiresAt: verificationExpiresAt,
   });
-  await deliverAuthEmail(emailJob);
 
-  res.status(201).json({ success: true, data: serializeUser(user) });
+  res.status(201).json({
+    success: true,
+    message: !verificationEmail.queued
+      ? 'Account created. Request another verification email before logging in.'
+      : verificationEmail.status === 'sent'
+        ? 'Account created. Verify your email before logging in.'
+        : verificationEmail.status === 'queued'
+          ? 'Account created. Verification email is queued for delivery.'
+          : 'Account created. Email delivery is unavailable; configure email before requesting a new link.',
+    verificationEmailQueued: verificationEmail.queued,
+    verificationEmailStatus: verificationEmail.status,
+    data: serializeUser(user),
+  });
 });
 
 // Login
@@ -95,6 +128,9 @@ exports.login = asyncHandler(async (req, res, next) => {
   const match = await bcrypt.compare(password, user.password);
   if (!match) {
     return next(new AppError('Invalid credentials', 401));
+  }
+  if (!isEmailVerified(user)) {
+    return next(new AppError('Verify your email address before signing in.', 403));
   }
 
   const tokenVersion = Number(user.tokenVersion || 0);
@@ -147,7 +183,12 @@ exports.refreshToken = asyncHandler(async (req, res) => {
   }
   const decoded = jwt.verify(token, process.env.JWT_SECRET);
   const user = await User.findById(decoded.id);
-  if (!user || user.isSuspended || Number(decoded.tokenVersion || 0) !== Number(user.tokenVersion || 0)) {
+  if (
+    !user
+    || user.isSuspended
+    || !isEmailVerified(user)
+    || Number(decoded.tokenVersion || 0) !== Number(user.tokenVersion || 0)
+  ) {
     throw new AppError('Invalid refresh token', 401);
   }
   const newAccess = signToken(user._id, '15m', Number(user.tokenVersion || 0));
@@ -165,16 +206,15 @@ exports.forgotPassword = asyncHandler(async (req, res) => {
     user.resetTokenExpires = new Date(Date.now() + 60 * 60 * 1000);
     await user.save();
 
-    const emailJob = await emailOutbox.enqueueAuthEmail({
+    await queueAuthEmail({
       type: 'password_reset',
       recipient: user._id,
       email: user.email,
       token: resetToken,
       expiresAt: user.resetTokenExpires,
     });
-    await deliverAuthEmail(emailJob);
   }
-  res.json({ success: true, message: 'If that email exists, a reset link was sent' });
+  res.json({ success: true, message: 'If that email exists, reset instructions will be sent if email is available.' });
 });
 
 // Reset password
@@ -183,36 +223,77 @@ exports.resetPassword = asyncHandler(async (req, res) => {
   if (!/^[\da-f]{64}$/i.test(token)) {
     throw new AppError('Invalid or expired reset token', 400);
   }
+  const tokenHash = hashToken(token);
+  const now = new Date();
   const user = await User.findOne({
-    resetToken: hashToken(token),
-    resetTokenExpires: { $gt: new Date() },
-  });
+    resetToken: tokenHash,
+    resetTokenExpires: { $gt: now },
+  }).select('_id');
   if (!user) throw new AppError('Invalid or expired reset token', 400);
 
-  user.password = newPassword;
-  user.tokenVersion = Number(user.tokenVersion || 0) + 1;
-  user.resetToken = undefined;
-  user.resetTokenExpires = undefined;
-  await user.save();
+  const passwordHash = await bcrypt.hash(newPassword, 12);
+  const updated = await User.findOneAndUpdate({
+    _id: user._id,
+    resetToken: tokenHash,
+    resetTokenExpires: { $gt: new Date() },
+  }, {
+    $set: { password: passwordHash },
+    $inc: { tokenVersion: 1 },
+    $unset: { resetToken: 1, resetTokenExpires: 1 },
+  });
+  if (!updated) throw new AppError('Invalid or expired reset token', 400);
   res.json({ success: true, message: 'Password reset' });
 });
 
 exports.verifyEmail = asyncHandler(async (req, res) => {
-  const { token } = req.body;
+  const token = req.body?.token || req.query?.token;
   if (!/^[\da-f]{64}$/i.test(token)) {
     throw new AppError('Invalid or expired verification link', 400);
   }
-  const user = await User.findOne({
+  const user = await User.findOneAndUpdate({
     emailVerificationToken: hashToken(token),
     emailVerificationTokenExpires: { $gt: new Date() },
+    isEmailVerified: { $ne: true },
+    emailVerified: { $ne: true },
+  }, {
+    $set: { isEmailVerified: true, emailVerified: true },
+    $unset: { emailVerificationToken: 1, emailVerificationTokenExpires: 1 },
   });
   if (!user) throw new AppError('Invalid or expired verification link', 400);
 
-  user.emailVerified = true;
-  user.emailVerificationToken = undefined;
-  user.emailVerificationTokenExpires = undefined;
-  await user.save();
   res.json({ success: true, message: 'Email verified' });
+});
+
+exports.resendVerification = asyncHandler(async (req, res) => {
+  const user = await findUserByEmail(req.body.email);
+  if (user && !isEmailVerified(user)) {
+    const token = createToken();
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const updatedUser = await User.findOneAndUpdate({
+      _id: user._id,
+      isEmailVerified: { $ne: true },
+      emailVerified: { $ne: true },
+    }, {
+      $set: {
+        emailVerificationToken: hashToken(token),
+        emailVerificationTokenExpires: expiresAt,
+      },
+    }, { new: true });
+
+    if (updatedUser) {
+      await queueAuthEmail({
+        type: 'email_verification',
+        recipient: updatedUser._id,
+        email: updatedUser.email,
+        token,
+        expiresAt,
+      });
+    }
+  }
+  res.json({
+    success: true,
+    message: 'If that account needs verification, a link will be sent when email is available.',
+  });
 });
 
 // Update profile
@@ -231,24 +312,33 @@ exports.updateProfile = asyncHandler(async (req, res) => {
   if (emailChanged) {
     const token = createToken();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    user.isEmailVerified = false;
     user.emailVerified = false;
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1;
     user.emailVerificationToken = hashToken(token);
     user.emailVerificationTokenExpires = expiresAt;
     emailVerification = { token, expiresAt };
   }
 
   await user.save();
+  let verificationEmailQueued;
   if (emailVerification) {
-    const emailJob = await emailOutbox.enqueueAuthEmail({
+    verificationEmailQueued = await queueAuthEmail({
       type: 'email_verification',
       recipient: user._id,
       email: user.email,
       token: emailVerification.token,
       expiresAt: emailVerification.expiresAt,
     });
-    await deliverAuthEmail(emailJob);
   }
-  res.json({ success: true, data: serializeUser(user) });
+  res.json({
+    success: true,
+    ...(emailVerification ? {
+      verificationEmailQueued: verificationEmailQueued.queued,
+      verificationEmailStatus: verificationEmailQueued.status,
+    } : {}),
+    data: serializeUser(user),
+  });
 });
 
 // Change password (authenticated)
