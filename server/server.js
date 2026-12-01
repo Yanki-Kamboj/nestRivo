@@ -21,11 +21,15 @@ const server = http.createServer(app);
 
 const start = async () => {
   await connectDB();
-  const smtpStatus = await emailService.verifySmtpConnection();
-  if (smtpStatus.ok) {
-    console.info(`SMTP connected (${process.env.SMTP_HOST}:${process.env.SMTP_PORT || 587})`);
+  const emailStatus = await emailService.verifyEmailConnection();
+  if (emailStatus.ok) {
+    if (emailStatus.provider === 'resend') {
+      console.info('Email delivery ready (Resend HTTPS API)');
+    } else {
+      console.info(`SMTP connected (${process.env.SMTP_HOST}:${process.env.SMTP_PORT || 587})`);
+    }
   } else {
-    console.warn(`SMTP not active: ${smtpStatus.error}`);
+    console.warn(`Email delivery not active (${emailStatus.provider}): ${emailStatus.error}`);
   }
   emailOutbox.startEmailOutboxWorker();
   server.listen(PORT, () => {

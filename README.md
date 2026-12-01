@@ -82,6 +82,9 @@ TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA # Local testing only
 CLOUDINARY_CLOUD_NAME=...
 CLOUDINARY_API_KEY=...
 CLOUDINARY_API_SECRET=...
+EMAIL_PROVIDER=smtp              # Use "resend" on Render Free; "smtp" for local Gmail SMTP
+RESEND_API_KEY=...               # Required when EMAIL_PROVIDER=resend
+RESEND_FROM=NestRivo <onboarding@resend.dev> # Replace with verified domain sender for live users
 SMTP_HOST=...
 SMTP_PORT=...
 SMTP_USER=...
@@ -163,10 +166,11 @@ cd server && npm start
 2. Build command: `npm install && npm run lint`.
 3. Start command: `npm start` (runs `node server.js`).
 4. Health‑check endpoint: `GET /api/health` returns HTTP 200 when MongoDB is connected, or HTTP 503 when it is unavailable.
-5. Set all environment variables in the Render dashboard (same as `.env.example`).
+5. Set all environment variables in the Render dashboard (same as `.env.example`), including `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `RESEND_FROM`. Render Free restricts outbound SMTP ports, so use Resend's HTTPS API in production instead of Gmail SMTP.
 6. Configure CORS to allow the Netlify domain (`origin: https://your‑site.netlify.app`).
 7. Enable **Always Use HTTPS**.
 8. Use a replica-set or sharded MongoDB URI, configure real Cloudinary and Turnstile credentials, and set a random `JWT_SECRET` of at least 32 bytes.
+9. Verify transactional email delivery: initial onboarding tests can use `RESEND_FROM=NestRivo <onboarding@resend.dev>` to Resend's test address (`delivered@resend.dev`) or your Resend account email; **delivering emails to real guests and hosts requires verifying a custom domain in Resend** and setting `RESEND_FROM` to an address on that domain.
 
 There is no default admin account in a fresh database. The repository has an admin-creation script, but there are no admin dashboard/API routes. Create an admin only for controlled local use:
 ```powershell
@@ -185,7 +189,11 @@ try {
 If `ADMIN_EMAIL` belongs to an existing account, enter that account's current password to promote it while retaining its guest/host access. Otherwise, a new admin account is created and requires a 12-character minimum password. This local command only works when no admin already exists; ordinary registration cannot grant admin privileges.
 
 ## Booking email delivery
-Configure the server's `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` variables to enable real transactional email. Without SMTP settings, development logs only a preview subject and marks delivery as skipped; production records a failure rather than claiming delivery. Booking status changes and unique email-outbox jobs are committed together; actual SMTP delivery occurs afterward and cannot roll back the booking. Booking, verification, and password-reset emails are retried up to five times with exponential backoff by a MongoDB-backed worker. The outbox records attempt counts and the latest safe error; booking delivery status is also reflected in `booking.emailNotifications`. Reset/verification tokens are encrypted at rest using `EMAIL_OUTBOX_ENCRYPTION_KEY`. Unique job keys prevent duplicate enqueue; SMTP remains at-least-once, so a process crash after provider acceptance but before the success record can cause a retry duplicate.
+Configure either:
+- **Local development (Gmail SMTP):** `EMAIL_PROVIDER=smtp` (or omit `EMAIL_PROVIDER`) with `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM`.
+- **Production on Render Free (Resend HTTPS API):** `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `RESEND_FROM` (`NestRivo <onboarding@resend.dev>` for initial sandbox tests to `delivered@resend.dev`; a verified custom domain sender in `RESEND_FROM` is required to email real users).
+
+Without provider credentials in development, `emailService` logs only a preview subject and marks delivery as skipped; production records a failure (`status: 'failed'`) rather than claiming delivery. Booking status changes and unique email-outbox jobs are committed together; actual delivery occurs afterward and cannot roll back the booking. Booking, verification, and password-reset emails are retried up to five times with exponential backoff by a MongoDB-backed worker. The outbox records attempt counts and the latest safe error; booking delivery status is also reflected in `booking.emailNotifications`. Reset/verification tokens are encrypted at rest using `EMAIL_OUTBOX_ENCRYPTION_KEY`. Unique job keys prevent duplicate enqueue; delivery remains at-least-once, so a process crash after provider acceptance but before the success record can cause a retry duplicate.
 
 The implemented lifecycle emails cover booking requests, confirmations, rejections, and cancellations. Configure `CLIENT_URL` so email buttons link to the deployed frontend. New accounts must verify their email before login or protected API access; verification links expire after 24 hours, and users can request a replacement from the login page. Verification tokens are stored as hashes, and the resend endpoint returns the same response whether or not an account needs verification.
 
