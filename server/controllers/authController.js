@@ -145,7 +145,11 @@ exports.login = asyncHandler(async (req, res, next) => {
 
 // Logout
 exports.logout = asyncHandler(async (req, res) => {
-  const token = req.cookies?.refreshToken || req.cookies?.accessToken;
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = /^Bearer\s+/i.test(authHeader)
+    ? authHeader.replace(/^Bearer\s+/i, '').trim()
+    : undefined;
+  const token = req.cookies?.refreshToken || req.cookies?.accessToken || bearerToken;
   if (token) {
     let decoded;
     try {

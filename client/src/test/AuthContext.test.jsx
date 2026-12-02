@@ -1,11 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useContext } from 'react';
 import { AuthProvider, AuthContext } from '../context/AuthContext';
-import api from '../api/axios';
+import api, { clearAuthToken, setAuthToken } from '../api/axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../api/axios', () => ({
   default: { get: vi.fn(), post: vi.fn() },
+  setAuthToken: vi.fn(),
+  clearAuthToken: vi.fn(),
 }));
 
 vi.mock('react-hot-toast', () => ({
@@ -50,5 +52,31 @@ describe('authentication state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
     expect(await screen.findByText('Signed out')).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith('/auth/logout');
+    expect(clearAuthToken).toHaveBeenCalled();
+  });
+
+  it('stores returned Bearer access tokens on login and clears invalid stored tokens on 401 restore', async () => {
+    const account = { id: 'guest-2', name: 'Bearer User' };
+    api.get.mockRejectedValueOnce({ response: { status: 401 } });
+    api.post.mockResolvedValue({
+      data: {
+        success: true,
+        data: { accessToken: 'access-jwt-token', user: account },
+      },
+    });
+
+    render(
+      <AuthProvider>
+        <AuthState />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('Signed out')).toBeInTheDocument();
+    expect(clearAuthToken).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+    expect(await screen.findByText('Bearer User')).toBeInTheDocument();
+    expect(setAuthToken).toHaveBeenCalledWith('access-jwt-token');
+    expect(api.get).toHaveBeenCalledTimes(1);
   });
 });

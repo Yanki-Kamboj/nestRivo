@@ -1,5 +1,5 @@
 import React, { createContext, useState, useEffect } from 'react';
-import api from '../api/axios';
+import api, { clearAuthToken, setAuthToken } from '../api/axios';
 import { toast } from 'react-hot-toast';
 
 export const AuthContext = createContext();
@@ -19,6 +19,9 @@ export const AuthProvider = ({ children }) => {
       try {
         await refreshUser();
       } catch (err) {
+        if (err?.response?.status === 401 || err?.response?.status === 403) {
+          clearAuthToken?.();
+        }
         setUser(null);
       } finally {
         setLoading(false);
@@ -29,8 +32,16 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password, captchaToken) => {
     try {
-      await api.post('/auth/login', { email, password, captchaToken });
-      await refreshUser();
+      const res = await api.post('/auth/login', { email, password, captchaToken });
+      const accessToken = res?.data?.data?.accessToken;
+      if (accessToken) {
+        setAuthToken?.(accessToken);
+      }
+      if (res?.data?.data?.user) {
+        setUser(res.data.data.user);
+      } else {
+        await refreshUser();
+      }
       toast.success('Logged in');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Login failed');
@@ -58,9 +69,14 @@ export const AuthProvider = ({ children }) => {
   const logout = async () => {
     try {
       await api.post('/auth/logout');
+      clearAuthToken?.();
       setUser(null);
       toast.success('Logged out');
     } catch (err) {
+      if (err?.response?.status === 401 || err?.response?.status === 403) {
+        clearAuthToken?.();
+        setUser(null);
+      }
       toast.error('Logout failed');
       throw err;
     }

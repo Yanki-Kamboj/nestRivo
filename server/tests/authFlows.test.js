@@ -283,6 +283,31 @@ describe('authentication API flows', () => {
       .expect(401);
   });
 
+  test('revokes Bearer access tokens when logging out without cookies', async () => {
+    await registerAccount();
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'guest@auth.test', password: 'StayReady9!', captchaToken: 'valid-token' })
+      .expect(200);
+    const accessToken = login.body.data.accessToken;
+
+    await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(200);
+
+    await request(app)
+      .post('/api/auth/logout')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Origin', 'http://localhost:5173')
+      .expect(200);
+
+    await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(401);
+  });
+
   test('rejects incorrect credentials after CAPTCHA verification', async () => {
     await registerAccount();
     await request(app)
