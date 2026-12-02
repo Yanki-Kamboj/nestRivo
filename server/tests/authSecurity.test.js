@@ -70,6 +70,7 @@ describe('Turnstile verification', () => {
 
   afterEach(() => {
     global.fetch = originalFetch;
+    delete process.env.NODE_ENV;
     if (originalSecret === undefined) delete process.env.TURNSTILE_SECRET_KEY;
     else process.env.TURNSTILE_SECRET_KEY = originalSecret;
   });
@@ -104,6 +105,17 @@ describe('Turnstile verification', () => {
 
   test('fails closed when the server secret is missing', async () => {
     delete process.env.TURNSTILE_SECRET_KEY;
+    global.fetch = jest.fn();
+    const { result } = runMiddleware('valid-token');
+    const error = await result;
+
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(error).toMatchObject({ statusCode: 503 });
+  });
+
+  test('fails closed in production when a Cloudflare test Turnstile secret is used', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.TURNSTILE_SECRET_KEY = '1x0000000000000000000000000000000AA';
     global.fetch = jest.fn();
     const { result } = runMiddleware('valid-token');
     const error = await result;

@@ -15,6 +15,12 @@ if (process.env.NODE_ENV === 'production' && Buffer.byteLength(process.env.JWT_S
 if (process.env.NODE_ENV === 'production' && Buffer.byteLength(process.env.EMAIL_OUTBOX_ENCRYPTION_KEY || '', 'utf8') < 32) {
   throw new Error('EMAIL_OUTBOX_ENCRYPTION_KEY must be at least 32 bytes in production.');
 }
+if (
+  process.env.NODE_ENV === 'production'
+  && (!process.env.TURNSTILE_SECRET_KEY?.trim() || /^[123]x0+AA$/i.test(process.env.TURNSTILE_SECRET_KEY.trim()))
+) {
+  throw new Error('Production TURNSTILE_SECRET_KEY must be configured (do not use Cloudflare test keys).');
+}
 validateImageStorageConfig();
 
 const server = http.createServer(app);

@@ -1,9 +1,11 @@
 const asyncHandler = require('../utils/asyncHandler');
 const { AppError } = require('../utils/AppError');
 
+const isTurnstileTestSecret = secret => /^[123]x0+AA$/i.test(String(secret || '').trim());
+
 module.exports = asyncHandler(async (req, res, next) => {
-  const secret = process.env.TURNSTILE_SECRET_KEY;
-  if (!secret) {
+  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
+  if (!secret || (process.env.NODE_ENV === 'production' && isTurnstileTestSecret(secret))) {
     return next(new AppError('CAPTCHA verification is not configured', 503));
   }
 

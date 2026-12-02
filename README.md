@@ -14,35 +14,31 @@ npm run migrate:capabilities
 ```
 
 ## Stack
-- **Frontend:** React 18, Vite, TailwindCSS, React‑Router, TanStack Query, Framer Motion
-- **Backend:** Node.js, Express, Mongoose, JWT authentication, Socket.IO, Supertest, Jest
-- **Database:** MongoDB Atlas (or local MongoDB for development)
+- **Frontend:** React 18, Vite, React Router, TanStack Query, Zod
+- **Backend:** Node.js, Express, Mongoose, JWT authentication, Resend / Nodemailer, Cloudinary, Jest, Supertest
+- **Database:** MongoDB Atlas (or local replica-set MongoDB for development)
 - **File storage:** Local uploads for development; Cloudinary-backed durable storage in production
 - **Payments:** Not integrated; displayed refund amounts are simulated and no money is moved
-- **Hosting:** Client – Netlify (SPA redirect). Server – Render (or Railway) with health‑check endpoint.
-
-## Screenshots
-*(Add screenshots of the homepage, property listings, booking flow, admin panel, messaging UI, etc.)*
+- **Hosting:** Client – Netlify (SPA redirect). Server – Render Web Service with health‑check endpoint.
 
 ## Folder Structure
 ```
 NEST_RIVO/
-│   README.md                     # *This file*
-│   netlify.toml                  # Netlify SPA config
-│   render.yaml                   # Render service config
+│   README.md
+│   netlify.toml                  # Netlify SPA & build config
 │   .eslintrc.json
-│   .prettierrc
+│   package.json                  # Workspace scripts
 │
 ├─ client/                         # React app
 │   ├─ src/
-│   ├─ public/
 │   └─ vite.config.ts
 │
 ├─ server/                         # Express API
 │   ├─ models/                     # Mongoose schemas
 │   ├─ controllers/                # Route handlers
 │   ├─ routes/                     # Express routers
-│   ├─ middleware/                 # Auth, error handling, socket auth
+│   ├─ middleware/                 # Auth, error handling, Turnstile, origin checks
+│   ├─ services/                   # Email outbox, Resend/SMTP, Cloudinary, locks
 │   ├─ seed/seed.js                # Database seed script
 │   └─ .env.example                # Server env template
 │
@@ -89,7 +85,6 @@ SMTP_HOST=...
 SMTP_PORT=...
 SMTP_USER=...
 SMTP_PASS=...
-CONTACT_RECEIVER=support@nest‑rivo.com
 ```
 
 ### Required client variables
@@ -111,13 +106,11 @@ Booking, cancellation, confirmation, and availability mutations use MongoDB tran
 Hosts can add up to five JPG, PNG, or WebP photos from a phone or computer when creating a listing. File signatures are checked server-side. Local development uses the ignored `uploads/` directory when Cloudinary variables are absent; production requires `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`. MongoDB retains image URLs and provider asset IDs so replaced/deleted owned listings can clean up their Cloudinary assets. Existing listing URL records remain readable; historical local files are not automatically migrated.
 
 ## Seeding the Database
-**Do not run the seed script against an existing or production database.** The current script deletes listings belonging to a hard-coded host before seeding demo data, and its demo credentials are not suitable for real users. The seed behavior must be reviewed before it is safe to use.
+**Do not run the seed script against an existing or production database.** The script replaces listings belonging to `SEED_HOST_EMAIL`. Provide `MONGODB_URI`, `SEED_HOST_EMAIL`, and `SEED_HOST_PASSWORD` in your environment before running:
 
 ```bash
-# Only use after reviewing the script and pointing to a disposable local database.
 npm run seed
 ```
-Demo‑account credentials are listed in the **Demo Accounts** section below.
 
 ## Running Locally
 ```bash
@@ -156,20 +149,22 @@ cd server && npm start
 
 ## Deployment
 ### Client – Netlify
-1. Connect the repository in Netlify.
-2. Build command: `npm run build` (run inside the `client` folder).
-3. Publish directory: `client/dist`.
-4. Netlify reads `netlify.toml` for SPA redirect (`/* → /index.html`).
+1. Connect the repository in Netlify (`main` branch).
+2. `netlify.toml` configures build command `cd client && npm install && npm run build`, publish directory `client/dist`, and SPA redirect `/* → /index.html` (`status = 200`).
+3. Configure Netlify environment variables:
+   - `VITE_API_URL=https://<your-render-service>.onrender.com/api`
+   - `VITE_TURNSTILE_SITE_KEY=<your-production-turnstile-site-key>`
+4. Trigger a fresh deploy after setting or changing `VITE_*` variables (they are baked in at Vite build time).
 
-### Server – Render (or Railway)
-1. Add a **Web Service** pointing to the `server` directory.
-2. Build command: `npm install && npm run lint`.
-3. Start command: `npm start` (runs `node server.js`).
-4. Health‑check endpoint: `GET /api/health` returns HTTP 200 when MongoDB is connected, or HTTP 503 when it is unavailable.
-5. Set all environment variables in the Render dashboard (same as `.env.example`), including `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `RESEND_FROM`. Render Free restricts outbound SMTP ports, so use Resend's HTTPS API in production instead of Gmail SMTP.
-6. Configure CORS to allow the Netlify domain (`origin: https://your‑site.netlify.app`).
-7. Enable **Always Use HTTPS**.
-8. Use a replica-set or sharded MongoDB URI, configure real Cloudinary and Turnstile credentials, and set a random `JWT_SECRET` of at least 32 bytes.
+### Server – Render (Free Tier)
+1. Create a **Web Service** connected to `main` with **Root Directory** set to repository root (`.`).
+2. Build Command: `cd server && npm ci` *(do not run `npm install --prefix server` from repository root)*.
+3. Start Command: `npm start --prefix server` (runs `node server.js`).
+4. Health‑check endpoint: `/api/health` (`GET /api/health` returns HTTP `200` when MongoDB is connected, or `503` when unavailable).
+5. Set all production environment variables in Render (matching `.env.example`), including `NODE_ENV=production`, `TRUST_PROXY_HOPS=1`, `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `RESEND_FROM`. Render Free restricts outbound SMTP ports, so use Resend's HTTPS API in production instead of Gmail SMTP.
+6. Set `CLIENT_URL` to your exact Netlify origin (`https://your-site.netlify.app`) for CORS, `Origin` verification, and email links.
+7. Enable **Always Use HTTPS** (cookies require HTTPS via `Secure` and `SameSite=None`).
+8. Use a MongoDB Atlas replica-set URI, real Cloudinary credentials, a production Cloudflare Turnstile secret, a 32+ byte `JWT_SECRET`, and a separate 32+ byte `EMAIL_OUTBOX_ENCRYPTION_KEY`.
 9. Verify transactional email delivery: initial onboarding tests can use `RESEND_FROM=NestRivo <onboarding@resend.dev>` to Resend's test address (`delivered@resend.dev`) or your Resend account email; **delivering emails to real guests and hosts requires verifying a custom domain in Resend** and setting `RESEND_FROM` to an address on that domain.
 
 There is no default admin account in a fresh database. The repository has an admin-creation script, but there are no admin dashboard/API routes. Create an admin only for controlled local use:
@@ -201,15 +196,15 @@ Before enabling verification restrictions on a database that contains accounts c
 ```powershell
 npm run migrate:email-verification --prefix server
 ```
-That compatibility migration marks existing legacy accounts verified so they are not locked out; new registrations remain unverified. `/api/health` reports whether SMTP variables are configured under `services.email`.
+That compatibility migration marks existing legacy accounts verified so they are not locked out; new registrations remain unverified. `/api/health` reports whether the active email provider (`resend` or `smtp`) is configured under `services.email`.
 
 ## Known Limitations
+- Render Free Web Services sleep after inactivity (cold-start latency on first request) and outbox retries pause while asleep until traffic or restart wakes the process.
 - Booking conflicts are serialized by an atomic per-property write inside transactions. The automated test suite verifies simultaneous requests on an in-memory replica set; a deployment-specific Atlas concurrency test is still required before launch.
 - Payment processing and a refund provider are not implemented; cancellation refunds are simulated.
 - No admin dashboard/API is implemented.
-- Real Cloudinary uploads/deletions and SMTP delivery must be verified with production credentials; those external services are mocked or unavailable in local tests.
+- Resend sandbox (`onboarding@resend.dev`) cannot send to arbitrary user addresses without a verified custom sending domain.
 - JWT logout invalidates all active login tokens for the account rather than only one device.
-- Production-domain browser testing, production HTTPS/cookie behavior, backups, and monitoring remain manual deployment tasks.
 
 ---
 *Happy coding!*
