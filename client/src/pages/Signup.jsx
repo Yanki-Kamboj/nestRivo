@@ -25,11 +25,13 @@ export default function Signup() {
   const [pendingVerification, setPendingVerification] = useState(null);
   const [isResending, setIsResending] = useState(false);
   const [resendStatus, setResendStatus] = useState('');
+  const [serverError, setServerError] = useState('');
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(schema),
   });
 
   const onSubmit = async ({ name, email, password }) => {
+    setServerError('');
     try {
       const response = await createAccount({ name, email, password });
       setPendingVerification({
@@ -37,8 +39,8 @@ export default function Signup() {
         emailStatus: response?.verificationEmailStatus || 'sent',
       });
       setResendStatus('');
-    } catch {
-      // AuthContext reports the request error to the user.
+    } catch (error) {
+      setServerError(error?.response?.data?.message || error?.message || 'Registration failed');
     }
   };
 
@@ -140,6 +142,7 @@ export default function Signup() {
                   <input id="confirm-password" type="password" autoComplete="new-password" placeholder="Enter your password again" aria-invalid={Boolean(errors.confirmPassword)} {...register('confirmPassword')} />
                   {errors.confirmPassword && <p className="field-error">{errors.confirmPassword.message}</p>}
                 </div>
+                {serverError && <p className="field-error" role="alert">{serverError}</p>}
                 <button className="sign-in-button" type="submit" disabled={isSubmitting}>
                   {isSubmitting ? 'Creating account…' : <>Create account <ArrowRight size={17} /></>}
                 </button>

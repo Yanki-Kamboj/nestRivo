@@ -23,6 +23,7 @@ export default function Login() {
   const { login } = useContext(AuthContext);
   const [showPassword, setShowPassword] = useState(false);
   const [captchaError, setCaptchaError] = useState('');
+  const [serverError, setServerError] = useState('');
   const [captchaResetKey, setCaptchaResetKey] = useState(0);
   const requestedFrom = location.state?.from?.pathname;
   const from = typeof requestedFrom === 'string'
@@ -46,10 +47,12 @@ export default function Login() {
   };
 
   const onSubmit = async ({ email, password, captchaToken }) => {
+    setServerError('');
     try {
       await login(email, password, captchaToken);
       navigate(from, { replace: true });
-    } catch {
+    } catch (error) {
+      setServerError(error?.response?.data?.message || error?.message || 'Login failed');
       resetCaptcha();
     }
   };
@@ -138,6 +141,7 @@ export default function Login() {
               {errors.captchaToken && <p className="field-error" role="alert">{errors.captchaToken.message}</p>}
               {captchaError && <p className="field-error" role="alert">{captchaError}</p>}
             </div>
+            {serverError && <p className="field-error" role="alert">{serverError}</p>}
             <button className="sign-in-button" type="submit" disabled={isSubmitting}>
               {isSubmitting ? 'Signing in…' : <>Sign in <ArrowRight size={17} /></>}
             </button>

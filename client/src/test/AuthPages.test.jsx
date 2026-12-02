@@ -104,4 +104,22 @@ describe('authentication forms', () => {
     await user.click(screen.getByRole('link', { name: 'Continue to log in' }));
     expect(await screen.findByText('Login page')).toBeInTheDocument();
   });
+
+  it('displays an inline alert when login fails with invalid credentials', async () => {
+    const user = userEvent.setup();
+    const login = vi.fn().mockRejectedValue({
+      response: { data: { message: 'Invalid credentials' } },
+    });
+    renderWithProviders(<Login />, {
+      route: '/login',
+      auth: { login },
+    });
+
+    await user.type(screen.getByLabelText('Email address'), 'guest@example.com');
+    await user.type(screen.getByLabelText('Password'), 'WrongPassword9!');
+    await user.click(screen.getByRole('button', { name: 'Complete test CAPTCHA' }));
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid credentials');
+  });
 });
